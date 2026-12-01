@@ -300,6 +300,22 @@ bool WindowsDiskService::restore(
         return false;
     }
 
+    beginStep(RestoreStep::ProbeCapacity);
+    CapacityVerdict verdict;
+    if (!rawDisk.probeCapacity(disk.size, disk.sectorSize, &verdict, &reporter, error, displayError)) {
+        return false;
+    }
+    if (!verdict.genuine) {
+        const QString name = disk.displayId.isEmpty() ? disk.deviceId : disk.displayId;
+        setRestoreError(
+            error,
+            displayError,
+            RestoreMessage{
+                capacityProbeRefusal(name, disk.size, verdict),
+                capacityProbeRefusal(name, disk.size, verdict, TextMode::Display)});
+        return false;
+    }
+
     beginStep(RestoreStep::ClearSignatures);
     const bool cleared = rawDisk.clearPartitionSignatures(disk.size, disk.sectorSize, error, displayError);
     if (rawDisk.notReadyRetries() > 0) {

@@ -21,6 +21,7 @@ enum class RestoreStep {
     DetachDriveLetters,
     DeletePartitions,
     LockDrive,
+    ProbeCapacity,
     ClearSignatures,
     ResetToRaw,
     WritePartitionTable,

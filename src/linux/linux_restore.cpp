@@ -1,5 +1,6 @@
 #include "linux/linux_restore.h"
 
+#include "core/capacity_probe.h"
 #include "core/partition_table.h"
 #include "core/safety.h"
 #include "linux/block_device.h"
@@ -432,6 +433,55 @@ bool formatAndRereadPartitionTable(
     return true;
 }
 
+bool probeLinuxCapacity(
+    BlockDevice &device, const DiskInfo &disk, RestoreReporter &reporter, QString *error, QString *displayError)
+{
+    const CapacityProbe probe = planCapacityProbe(disk.size, disk.sectorSize);
+    if (probe.offsets.isEmpty()) {
+        reporter.detail(QStringLiteral("Capacity check skipped: %1 is too small to probe").arg(disk.deviceId));
+        return true;
+    }
+    CapacityProbeDevice calls;
+    calls.write = [&](std::uint64_t offset, const QByteArray &block) {
+        return device.writeAt(offset, block, error, displayError);
+    };
+    calls.flush = [&]() { return device.flush(error, displayError); };
+    calls.read = [&](std::uint64_t offset, QByteArray *block) {
+        return device.readAt(offset, static_cast<qsizetype>(probe.blockBytes), block, error, displayError);
+    };
+    int lastQuarter = 0;
+    calls.progress = [&](int done, int total) {
+        const int quarter = done * 4 / total;
+        if (quarter > lastQuarter && quarter < 4) {
+            lastQuarter = quarter;
+            reporter.detail(QStringLiteral("Capacity check %1% done").arg(quarter * 25));
+        }
+    };
+
+    CapacityVerdict verdict;
+    if (!runCapacityProbe(probe, QRandomGenerator::system()->generate64(), calls, &verdict)) {
+        return false;
+    }
+    reporter.detail(QStringLiteral("Capacity check wrote and read back %1 blocks of %2 bytes: %3")
+                        .arg(probe.offsets.size())
+                        .arg(probe.blockBytes)
+                        .arg(
+                            verdict.genuine ? QStringLiteral("all intact")
+                                            : QStringLiteral("%1 lost, %2 found under another offset")
+                                                  .arg(verdict.lostBlocks)
+                                                  .arg(verdict.misplacedBlocks)));
+    if (!verdict.genuine) {
+        setRestoreError(
+            error,
+            displayError,
+            RestoreMessage{
+                capacityProbeRefusal(disk.deviceId, disk.size, verdict),
+                capacityProbeRefusal(disk.deviceId, disk.size, verdict, TextMode::Display)});
+        return false;
+    }
+    return true;
+}
+
 bool waitForNewPartition(
     const QString &diskName,
     std::uint64_t diskSequence,
@@ -631,6 +681,11 @@ bool performLinuxRestore(
     }
 
     // No cancellation past here: a half-written table is worse than a finished one.
+    reportPlannedStep(steps, reporter, RestoreStep::ProbeCapacity, request);
+    if (!probeLinuxCapacity(device, disk, reporter, error, displayError)) {
+        return false;
+    }
+
     reportPlannedStep(steps, reporter, RestoreStep::ClearSignatures, request);
     const SignatureClearRange clear = signatureClearRange(disk.size, disk.sectorSize);
     if (clear.bytes == 0) {

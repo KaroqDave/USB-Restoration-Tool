@@ -38,6 +38,15 @@ bool formatAndRereadPartitionTable(
     QString *error,
     QString *displayError = nullptr);
 
+// The ProbeCapacity step, through the verified exclusive descriptor. Refuses a drive whose
+// writes do not read back where they were written.
+bool probeLinuxCapacity(
+    BlockDevice &device,
+    const DiskInfo &disk,
+    RestoreReporter &reporter,
+    QString *error,
+    QString *displayError = nullptr);
+
 // The WaitForPartition check. Closing the disk makes udev re-read the table again, so the
 // partition can vanish or briefly belong to no disk; only a different disk instance is final.
 bool waitForNewPartition(

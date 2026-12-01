@@ -5,12 +5,15 @@
 #include "win/windows_util.h"
 
 #include <QByteArray>
+#include <QRandomGenerator>
+#include <QScopeGuard>
 #include <QtGlobal>
 
 #include <objbase.h>
 #include <winioctl.h>
 
 #include <cstddef>
+#include <cstring>
 
 namespace usbrestore {
 
@@ -320,6 +323,123 @@ bool RawDisk::clearPartitionSignatures(
 
     FlushFileBuffers(m_handle);
     refreshLayout(nullptr);
+    return true;
+}
+
+bool RawDisk::probeCapacity(
+    std::uint64_t diskSize,
+    quint32 sectorSize,
+    CapacityVerdict *verdict,
+    RestoreReporter *reporter,
+    QString *error,
+    QString *displayError)
+{
+    const CapacityProbe probe = planCapacityProbe(diskSize, sectorSize);
+    if (probe.offsets.isEmpty()) {
+        if (reporter) {
+            reporter->detail(QStringLiteral("Capacity check skipped: disk %1 is too small to probe").arg(m_diskNumber));
+        }
+        *verdict = {};
+        return true;
+    }
+
+    // ReOpenFile reaches the object this handle already holds, so it cannot land on another disk.
+    HANDLE handle = ReOpenFile(
+        m_handle,
+        GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH);
+    const bool uncached = handle != INVALID_HANDLE_VALUE;
+    if (!uncached) {
+        if (reporter) {
+            reporter->detail(
+                QStringLiteral("Capacity check uses the restore handle: an uncached handle was refused (%1)")
+                    .arg(GetLastError()));
+        }
+        handle = m_handle;
+    }
+    const auto closeHandle = qScopeGuard([handle, uncached]() {
+        if (uncached) {
+            CloseHandle(handle);
+        }
+    });
+
+    // Uncached I/O needs a sector-aligned buffer; VirtualAlloc gives a page-aligned one.
+    const auto bytes = static_cast<DWORD>(probe.blockBytes);
+    char *buffer = static_cast<char *>(VirtualAlloc(nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    if (!buffer) {
+        setRestoreError(
+            error,
+            displayError,
+            lastError(QT_TRANSLATE_NOOP("usbrestore::Backend", "reserve memory for the capacity check")));
+        return false;
+    }
+    const auto freeBuffer = qScopeGuard([buffer]() { VirtualFree(buffer, 0, MEM_RELEASE); });
+
+    const auto at = [](std::uint64_t offset) {
+        OVERLAPPED position = {};
+        position.Offset = static_cast<DWORD>(offset & 0xFFFFFFFFull);
+        position.OffsetHigh = static_cast<DWORD>(offset >> 32);
+        return position;
+    };
+    const auto failure = [&](const char *operation, std::uint64_t offset) {
+        const DWORD code = GetLastError();
+        setRestoreError(
+            error,
+            displayError,
+            windowsDeviceErrorMessage(
+                restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not %1 disk %2 at byte %3"))
+                    .arg(restoreText(operation), m_diskNumber, QString::number(offset)),
+                code));
+        return false;
+    };
+
+    CapacityProbeDevice calls;
+    calls.write = [&](std::uint64_t offset, const QByteArray &block) {
+        std::memcpy(buffer, block.constData(), bytes);
+        OVERLAPPED position = at(offset);
+        DWORD written = 0;
+        if (!WriteFile(handle, buffer, bytes, &written, &position) || written != bytes) {
+            return failure(QT_TRANSLATE_NOOP("usbrestore::Backend", "write the capacity check to"), offset);
+        }
+        return true;
+    };
+    calls.flush = [&]() {
+        if (!FlushFileBuffers(handle)) {
+            return failure(QT_TRANSLATE_NOOP("usbrestore::Backend", "flush the capacity check to"), 0);
+        }
+        return true;
+    };
+    calls.read = [&](std::uint64_t offset, QByteArray *block) {
+        OVERLAPPED position = at(offset);
+        DWORD read = 0;
+        if (!ReadFile(handle, buffer, bytes, &read, &position) || read != bytes) {
+            return failure(QT_TRANSLATE_NOOP("usbrestore::Backend", "read the capacity check from"), offset);
+        }
+        *block = QByteArray(buffer, static_cast<qsizetype>(bytes));
+        return true;
+    };
+    int lastQuarter = 0;
+    calls.progress = [&](int done, int total) {
+        const int quarter = done * 4 / total;
+        if (reporter && quarter > lastQuarter && quarter < 4) {
+            lastQuarter = quarter;
+            reporter->detail(QStringLiteral("Capacity check %1% done").arg(quarter * 25));
+        }
+    };
+    if (!runCapacityProbe(probe, QRandomGenerator::system()->generate64(), calls, verdict)) {
+        return false;
+    }
+    if (reporter) {
+        reporter->detail(QStringLiteral("Capacity check wrote and read back %1 blocks of %2 bytes: %3")
+                             .arg(probe.offsets.size())
+                             .arg(probe.blockBytes)
+                             .arg(
+                                 verdict->genuine ? QStringLiteral("all intact")
+                                                  : QStringLiteral("%1 lost, %2 found under another offset")
+                                                        .arg(verdict->lostBlocks)
+                                                        .arg(verdict->misplacedBlocks)));
+    }
     return true;
 }
 

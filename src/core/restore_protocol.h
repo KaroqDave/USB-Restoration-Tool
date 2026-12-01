@@ -12,7 +12,7 @@ namespace usbrestore {
 // the helper checks against its own enumeration, never grants (docs/polkit-helper.md).
 
 // Bump whenever the meaning of any argument or output line changes.
-inline constexpr int RestoreProtocolVersion = 5;
+inline constexpr int RestoreProtocolVersion = 6;
 
 inline constexpr char ProtocolVersionFlag[] = "--protocol-version";
 

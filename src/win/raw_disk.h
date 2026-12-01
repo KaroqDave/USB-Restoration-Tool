@@ -1,9 +1,11 @@
 #pragma once
 
+#include "core/capacity_probe.h"
 #include "core/restore_message.h"
 
 #include "core/disk.h"
 #include "core/safety.h"
+#include "platform/disk_service.h"
 
 #include <QString>
 
@@ -37,6 +39,17 @@ class RawDisk {
         std::uint64_t diskSize, quint32 sectorSize, QString *error = nullptr, QString *displayError = nullptr);
 
     bool setRaw(QString *error = nullptr, QString *displayError = nullptr);
+
+    // The ProbeCapacity step. Call it once the disk has no volumes left. Uncached through a second
+    // handle to the same device where Windows allows one, so the reads come from the drive. False
+    // on an I/O error; the verdict says whether the drive holds what it reports.
+    bool probeCapacity(
+        std::uint64_t diskSize,
+        quint32 sectorSize,
+        CapacityVerdict *verdict,
+        RestoreReporter *reporter = nullptr,
+        QString *error = nullptr,
+        QString *displayError = nullptr);
 
     // Removes whatever partition deletion through WMI could not, such as the whole-disk partition
     // Windows invents for a "superfloppy", and confirms Windows then lists no partition at all.

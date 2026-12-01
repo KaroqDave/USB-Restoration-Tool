@@ -11,12 +11,13 @@
 3. Done: Windows drive-letter and post-refresh volume races (see below). Only
    the logic is tested; a real restore on Windows should confirm nothing else
    changed.
-4. Design an optional fake-capacity check (write and read back across the
-   drive). It is a new destructive step, so `SECURITY.md` changes first.
+4. Done: capacity check (see below). The device-mapper test that fakes a
+   wrapping drive only runs where the kernel has device-mapper, as on the CI
+   runners. Try a restore of a genuine stick on Windows and note how long the
+   check takes.
+5. Bump the version to 2.0.0, add the README's `## What's New in 2.0.0`, and
+   open the release PR.
 
-- Confirm in CI that the Linux loop tests pass on the `sanitizers` and `.deb`
-  jobs with the partition-wait fix below. The environment that made the fix
-  could not scan loop partitions, so only CI can run those tests.
 - On Windows, run `./scripts/build-standalone.ps1` with `pwsh` from an unelevated
   shell. CI cannot cover this: its runners are elevated. Check that it writes
   `USB-Restoration-Tool-<version>.zip.sha256` beside the zip.
@@ -25,6 +26,13 @@
 
 ## Recently completed
 
+- 2026-12-01: Counterfeit-drive check. `core/capacity_probe.*` plans tagged
+  64 KiB blocks on a power-of-two grid plus every smaller power of two and the
+  last block, and judges the read-back (lost blocks bound the size; blocks under
+  another offset give the wrap size by their common divisor). It runs as
+  `RestoreStep::ProbeCapacity`, the first destructive step: Linux through the
+  exclusive descriptor, reading after `fsync` and `BLKFLSBUF`; Windows through
+  `ReOpenFile` with `FILE_FLAG_NO_BUFFERING`. Protocol version 6.
 - 2026-12-01: Audited the Windows steps after partitioning. Waiting for the new
   volume already polled for 60 s. Two single checks could race: assigning a
   drive letter (Windows automount may take the same letter first) and the

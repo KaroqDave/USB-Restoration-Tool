@@ -110,6 +110,8 @@ get_filename_component(QT_INSTALL_PREFIX "${Qt6_DIR}/../../.." ABSOLUTE)
 # of it. This is the half that decides whether a disk may be erased and what
 # gets written to it, and the half the tests cover.
 set(USBRESTORE_CORE_SOURCES
+    src/core/capacity_probe.cpp
+    src/core/capacity_probe.h
     src/core/disk.cpp
     src/core/disk.h
     src/core/language.cpp

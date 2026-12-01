@@ -1,3 +1,4 @@
+#include "core/capacity_probe.h"
 #include "core/disk.h"
 #include "core/language.h"
 #include "core/partition_table.h"
@@ -6,6 +7,7 @@
 #include "core/safety.h"
 #include "platform/translations.h"
 
+#include <QHash>
 #include <QScopeGuard>
 #include <QTranslator>
 #include <QtTest/QtTest>
@@ -88,6 +90,55 @@ PartitionTableRequest tableRequestFor(std::uint64_t diskSize, quint32 sectorSize
     request.partitionGuid = QByteArray(16, '\x22');
     request.partitionName = QStringLiteral("USB");
     return request;
+}
+
+constexpr std::uint64_t GiB = 1024ull * 1024 * 1024;
+
+// A drive whose flash holds realBytes while it reports more. A wrapping controller stores
+// offset modulo realBytes; a dropping one ignores writes past realBytes and reads back zeros.
+struct SimulatedDrive {
+    enum class Fault { None, Wrap, Drop };
+    Fault fault = Fault::None;
+    std::uint64_t realBytes = 0;
+    QHash<std::uint64_t, QByteArray> stored;
+    int writes = 0;
+    int failWriteAt = -1;
+
+    CapacityProbeDevice device()
+    {
+        CapacityProbeDevice device;
+        device.write = [this](std::uint64_t offset, const QByteArray &block) {
+            if (writes++ == failWriteAt) {
+                return false;
+            }
+            if (fault == Fault::Drop && offset >= realBytes) {
+                return true;
+            }
+            stored.insert(fault == Fault::Wrap ? offset % realBytes : offset, block);
+            return true;
+        };
+        device.flush = []() { return true; };
+        device.read = [this](std::uint64_t offset, QByteArray *block) {
+            const std::uint64_t physical = fault == Fault::Wrap ? offset % realBytes : offset;
+            *block = stored.value(physical, QByteArray(64 * 1024, '\0'));
+            if (fault == Fault::Drop && offset >= realBytes) {
+                *block = QByteArray(64 * 1024, '\0');
+            }
+            return true;
+        };
+        return device;
+    }
+};
+
+CapacityVerdict probeSimulatedDrive(SimulatedDrive &drive, std::uint64_t reportedBytes, bool *completed = nullptr)
+{
+    const CapacityProbe probe = planCapacityProbe(reportedBytes, 512);
+    CapacityVerdict verdict;
+    const bool ran = runCapacityProbe(probe, 0x1234567890ABCDEFull, drive.device(), &verdict);
+    if (completed) {
+        *completed = ran;
+    }
+    return verdict;
 }
 
 } // namespace
@@ -1142,6 +1193,136 @@ class CoreTests : public QObject {
         QVERIFY(!isPlausibleDeviceNodePath(QString()));
     }
 
+    void plansCapacityProbesAcrossTheWholeDisk_data()
+    {
+        QTest::addColumn<quint64>("size");
+        QTest::addColumn<quint32>("sectorSize");
+        QTest::newRow("64 MiB") << quint64(64ull * 1024 * 1024) << quint32(512);
+        QTest::newRow("8 GiB 4Kn") << quint64(8 * GiB) << quint32(4096);
+        QTest::newRow("32 GB decimal") << quint64(32'000'000'000ull / 512 * 512) << quint32(512);
+        QTest::newRow("2 TiB") << quint64(2048 * GiB) << quint32(512);
+    }
+
+    void plansCapacityProbesAcrossTheWholeDisk()
+    {
+        QFETCH(quint64, size);
+        QFETCH(quint32, sectorSize);
+        const CapacityProbe probe = planCapacityProbe(size, sectorSize);
+        QCOMPARE(probe.blockBytes, 64ull * 1024);
+        QVERIFY2(
+            probe.offsets.size() > 256 && probe.offsets.size() <= 540,
+            qPrintable(QString::number(probe.offsets.size())));
+        QCOMPARE(probe.offsets.first(), 0ull);
+        QCOMPARE(probe.offsets.last() + probe.blockBytes, size / sectorSize * sectorSize);
+        for (qsizetype index = 0; index < probe.offsets.size(); ++index) {
+            QCOMPARE(probe.offsets.at(index) % sectorSize, 0ull);
+            if (index > 0) {
+                QVERIFY(probe.offsets.at(index - 1) + probe.blockBytes <= probe.offsets.at(index));
+            }
+        }
+    }
+
+    void plansNoProbeForAnUnusableDisk()
+    {
+        QVERIFY(planCapacityProbe(128 * 1024, 512).offsets.isEmpty());
+        QVERIFY(planCapacityProbe(8 * GiB, 520).offsets.isEmpty());
+    }
+
+    void makesEveryProbeBlockDifferent()
+    {
+        const CapacityProbe probe = planCapacityProbe(8 * GiB, 512);
+        const QByteArray first = capacityProbeBlock(probe, probe.offsets.at(0), 1);
+        const QByteArray second = capacityProbeBlock(probe, probe.offsets.at(1), 1);
+        QCOMPARE(first.size(), 64 * 1024);
+        QCOMPARE(first, capacityProbeBlock(probe, probe.offsets.at(0), 1));
+        QVERIFY(first != second);
+        QVERIFY(first != capacityProbeBlock(probe, probe.offsets.at(0), 2));
+        // Past the header, no aligned eight bytes of two blocks agree, so a partial overwrite shows.
+        for (int index = 24; index < first.size(); index += 8) {
+            QVERIFY(first.mid(index, 8) != second.mid(index, 8));
+        }
+    }
+
+    void passesAGenuineDrive()
+    {
+        SimulatedDrive drive;
+        bool completed = false;
+        const CapacityVerdict verdict = probeSimulatedDrive(drive, 64 * GiB, &completed);
+        QVERIFY(completed);
+        QVERIFY(verdict.genuine);
+        QCOMPARE(verdict.usableBytes, 0ull);
+        QCOMPARE(verdict.lostBlocks + verdict.misplacedBlocks, 0);
+    }
+
+    void catchesADriveThatWrapsAround_data()
+    {
+        QTest::addColumn<quint64>("reported");
+        QTest::addColumn<quint64>("real");
+        QTest::newRow("64 GiB sold, 8 GiB real") << quint64(64 * GiB) << quint64(8 * GiB);
+        QTest::newRow("2 TiB sold, 32 GiB real") << quint64(2048 * GiB) << quint64(32 * GiB);
+        QTest::newRow("2 TiB sold, 4 GiB real") << quint64(2048 * GiB) << quint64(4 * GiB);
+        QTest::newRow("16 GiB sold, 8 GiB real") << quint64(16 * GiB) << quint64(8 * GiB);
+    }
+
+    void catchesADriveThatWrapsAround()
+    {
+        QFETCH(quint64, reported);
+        QFETCH(quint64, real);
+        SimulatedDrive drive;
+        drive.fault = SimulatedDrive::Fault::Wrap;
+        drive.realBytes = real;
+        const CapacityVerdict verdict = probeSimulatedDrive(drive, reported);
+        QVERIFY(!verdict.genuine);
+        QCOMPARE(verdict.usableBytes, real);
+        QVERIFY(verdict.misplacedBlocks > 0);
+    }
+
+    void catchesADriveThatDropsWritesPastItsSize()
+    {
+        SimulatedDrive drive;
+        drive.fault = SimulatedDrive::Fault::Drop;
+        drive.realBytes = 15'000'000'000ull;
+        const CapacityProbe probe = planCapacityProbe(64 * GiB, 512);
+        const CapacityVerdict verdict = probeSimulatedDrive(drive, 64 * GiB);
+        QVERIFY(!verdict.genuine);
+        QVERIFY(verdict.lostBlocks > 0);
+        QVERIFY(verdict.usableBytes >= drive.realBytes);
+        std::uint64_t widestGap = 0;
+        for (qsizetype index = 1; index < probe.offsets.size(); ++index) {
+            widestGap = qMax(widestGap, probe.offsets.at(index) - probe.offsets.at(index - 1));
+        }
+        QVERIFY(verdict.usableBytes - drive.realBytes <= widestGap);
+
+        const QString refusal = capacityProbeRefusal(QStringLiteral("/dev/sdx"), 64 * GiB, verdict);
+        QVERIFY2(refusal.contains(QStringLiteral("/dev/sdx")), qPrintable(refusal));
+        QVERIFY2(refusal.contains(formatByteSize(64 * GiB)), qPrintable(refusal));
+        QVERIFY2(refusal.contains(formatByteSize(verdict.usableBytes)), qPrintable(refusal));
+        QVERIFY2(refusal.contains(QStringLiteral("counterfeit")), qPrintable(refusal));
+    }
+
+    // Even the first block failing has to produce a refusal that names no capacity.
+    void refusesADriveThatKeepsNothing()
+    {
+        SimulatedDrive drive;
+        drive.fault = SimulatedDrive::Fault::Drop;
+        drive.realBytes = 0;
+        const CapacityVerdict verdict = probeSimulatedDrive(drive, 8 * GiB);
+        QVERIFY(!verdict.genuine);
+        QCOMPARE(verdict.usableBytes, 0ull);
+        QVERIFY(capacityProbeRefusal(QStringLiteral("/dev/sdx"), 8 * GiB, verdict)
+                    .contains(QStringLiteral("does not read back")));
+    }
+
+    void stopsTheProbeOnAWriteError()
+    {
+        SimulatedDrive drive;
+        drive.failWriteAt = 3;
+        bool completed = true;
+        probeSimulatedDrive(drive, 8 * GiB, &completed);
+        QVERIFY(!completed);
+        QCOMPARE(drive.writes, 4);
+    }
+
     // mkfs parses its own argv, so a label starting with "-" would read as an option.
     void refusesLabelsThatCouldBeReadAsOptions()
     {
@@ -1692,7 +1873,7 @@ class CoreTests : public QObject {
         QCOMPARE(version.kind, ProtocolLineKind::Version);
         QCOMPARE(version.version, RestoreProtocolVersion);
         QCOMPARE(version.appVersion, QStringLiteral("1.5.1"));
-        QCOMPARE(version.totalSteps, 10);
+        QCOMPARE(version.totalSteps, 11);
         QCOMPARE(version.firstDestructiveStep, 5);
 
         const ProtocolLine step = parseProtocolLine(encodeStepLine(3, 10, QStringLiteral("Formatting as exFAT")));
@@ -1861,9 +2042,11 @@ class CoreTests : public QObject {
     {
         const QVector<RestoreStep> &plan = linuxRestorePlan();
         QVERIFY(plan.indexOf(RestoreStep::Format) < plan.indexOf(RestoreStep::RereadPartitionTable));
-        QCOMPARE(plan.size(), 10);
+        QCOMPARE(plan.size(), 11);
         QCOMPARE(firstDestructiveStepOf(plan), 5);
-        QCOMPARE(plan.at(4), RestoreStep::ClearSignatures);
+        // The capacity probe writes, so it is the boundary, and it runs before anything is cleared.
+        QCOMPARE(plan.at(4), RestoreStep::ProbeCapacity);
+        QCOMPARE(plan.at(5), RestoreStep::ClearSignatures);
         QCOMPARE(plan.first(), RestoreStep::VerifyDisk);
         QCOMPARE(plan.last(), RestoreStep::Complete);
     }
@@ -1871,9 +2054,12 @@ class CoreTests : public QObject {
     void pinsTheWindowsRestorePlan()
     {
         const QVector<RestoreStep> &plan = windowsRestorePlan();
-        QCOMPARE(plan.size(), 14);
+        QCOMPARE(plan.size(), 15);
         QCOMPARE(firstDestructiveStepOf(plan), 5);
         QCOMPARE(plan.at(4), RestoreStep::DeletePartitions);
+        // Only once Windows has no volume on the disk left to refuse a raw write.
+        QCOMPARE(plan.at(6), RestoreStep::ProbeCapacity);
+        QCOMPARE(plan.at(7), RestoreStep::ClearSignatures);
         QCOMPARE(plan.first(), RestoreStep::VerifyDisk);
         QCOMPARE(plan.last(), RestoreStep::Complete);
         // The last step before the boundary; it only edits the mount manager's database.
@@ -1885,6 +2071,7 @@ class CoreTests : public QObject {
     {
         for (const RestoreStep step :
              {RestoreStep::DeletePartitions,
+              RestoreStep::ProbeCapacity,
               RestoreStep::ClearSignatures,
               RestoreStep::ResetToRaw,
               RestoreStep::WritePartitionTable,

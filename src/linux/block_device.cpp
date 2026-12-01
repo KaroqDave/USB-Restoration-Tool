@@ -424,6 +424,44 @@ bool BlockDevice::writeZeros(
     return true;
 }
 
+bool BlockDevice::readAt(
+    std::uint64_t offset, qsizetype bytes, QByteArray *data, QString *error, QString *displayError) const
+{
+    if (m_fd < 0) {
+        setRestoreError(
+            error,
+            displayError,
+            restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "%1 is not open, so nothing could be read from it."))
+                .arg(m_devicePath));
+        return false;
+    }
+    QByteArray buffer(bytes, Qt::Uninitialized);
+    qsizetype done = 0;
+    while (done < bytes) {
+        const ssize_t result = ::pread(
+            m_fd,
+            buffer.data() + done,
+            static_cast<size_t>(bytes - done),
+            static_cast<off_t>(offset + static_cast<std::uint64_t>(done)));
+        if (result < 0 && errno == EINTR) {
+            continue;
+        }
+        if (result <= 0) {
+            const int errorNumber = result < 0 ? errno : EIO;
+            setRestoreError(
+                error,
+                displayError,
+                deviceErrorMessage(
+                    restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not read from %1")).arg(m_devicePath),
+                    errorNumber));
+            return false;
+        }
+        done += result;
+    }
+    *data = buffer;
+    return true;
+}
+
 bool BlockDevice::flush(QString *error, QString *displayError)
 {
     if (m_fd < 0) {

@@ -851,6 +851,38 @@ Details: %1</translation>
         <source>%1 failed with return value %2. %3</source>
         <translation>%1 ist mit dem Rückgabewert %2 fehlgeschlagen. %3</translation>
     </message>
+    <message>
+        <source>Checking that the drive holds what it reports</source>
+        <translation>Prüfen, ob das Laufwerk so viel speichert, wie es angibt</translation>
+    </message>
+    <message>
+        <source>%1 is not open, so nothing could be read from it.</source>
+        <translation>%1 ist nicht geöffnet und konnte daher nicht gelesen werden.</translation>
+    </message>
+    <message>
+        <source>Could not read from %1</source>
+        <translation>Von %1 konnte nicht gelesen werden</translation>
+    </message>
+    <message>
+        <source>reserve memory for the capacity check</source>
+        <translation>Speicher für die Kapazitätsprüfung reservieren</translation>
+    </message>
+    <message>
+        <source>Could not %1 disk %2 at byte %3</source>
+        <translation>Bei Byte %3 von Datenträger %2 konnte folgende Aktion nicht ausgeführt werden: %1</translation>
+    </message>
+    <message>
+        <source>write the capacity check to</source>
+        <translation>die Kapazitätsprüfung schreiben</translation>
+    </message>
+    <message>
+        <source>flush the capacity check to</source>
+        <translation>die Kapazitätsprüfung auf das Laufwerk übertragen</translation>
+    </message>
+    <message>
+        <source>read the capacity check from</source>
+        <translation>die Kapazitätsprüfung zurücklesen</translation>
+    </message>
 </context>
 <context>
     <name>usbrestore::Core</name>
@@ -1077,6 +1109,14 @@ Meldung des Hilfsprogramms: %1</translation>
     <message>
         <source>Use only letters A to Z, digits, spaces, hyphens and underscores. Do not start with a hyphen or start or end with a space.</source>
         <translation>Verwenden Sie nur die Buchstaben A bis Z, Ziffern, Leerzeichen, Bindestriche und Unterstriche. Der Name darf nicht mit einem Bindestrich beginnen und nicht mit einem Leerzeichen beginnen oder enden.</translation>
+    </message>
+    <message>
+        <source>%1 reports %2, but data written to it does not read back. The drive is counterfeit or failing. The restore stopped before partitioning, and the drive&apos;s earlier contents are no longer intact. Return or replace the drive.</source>
+        <translation>%1 meldet %2, aber geschriebene Daten lassen sich nicht zurücklesen. Das Laufwerk ist gefälscht oder defekt. Die Wiederherstellung wurde vor dem Partitionieren beendet; der bisherige Inhalt des Laufwerks ist nicht mehr vollständig. Geben Sie das Laufwerk zurück oder ersetzen Sie es.</translation>
+    </message>
+    <message>
+        <source>%1 reports %2, but only about %3 of it can hold data; anything written past that is lost. The drive is most likely counterfeit. The restore stopped before partitioning, and the drive&apos;s earlier contents are no longer intact. Return or replace the drive.</source>
+        <translation>%1 meldet %2, kann aber nur etwa %3 speichern; alles, was darüber hinaus geschrieben wird, geht verloren. Das Laufwerk ist sehr wahrscheinlich gefälscht. Die Wiederherstellung wurde vor dem Partitionieren beendet; der bisherige Inhalt des Laufwerks ist nicht mehr vollständig. Geben Sie das Laufwerk zurück oder ersetzen Sie es.</translation>
     </message>
 </context>
 <context>
@@ -1716,6 +1756,10 @@ unwiderruflich gelöscht werden.</translation>
     <message>
         <source>Restore cancelled</source>
         <translation>Wiederherstellung abgebrochen</translation>
+    </message>
+    <message>
+        <source>Check the real capacity</source>
+        <translation>Tatsächliche Kapazität prüfen</translation>
     </message>
 </context>
 <context>

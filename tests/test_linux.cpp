@@ -446,6 +446,98 @@ class LinuxTests : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(changes > 0, 5000);
     }
 
+    void passesAGenuineDriveThroughTheCapacityProbe()
+    {
+        if (!qEnvironmentVariableIsSet("USBRESTORE_TEST_LOOP")) {
+            QSKIP("Set USBRESTORE_TEST_LOOP=1 and run as root for disposable-image loop tests.");
+        }
+        QVERIFY(::geteuid() == 0);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile image(dir.filePath(QStringLiteral("image")));
+        QVERIFY(image.open(QIODevice::ReadWrite));
+        QVERIFY(image.resize(64 * MiB));
+        QString diskPath;
+        const int fd = attachScanningLoop(image.handle(), 512, &diskPath);
+        QVERIFY(fd >= 0);
+        const auto release = qScopeGuard([fd]() {
+            ::ioctl(fd, LOOP_CLR_FD, 0);
+            ::close(fd);
+        });
+
+        BlockDevice device(diskPath);
+        QString error;
+        QVERIFY2(device.open(BlockDevice::Access::Exclusive, &error), qPrintable(error));
+        DiskInfo disk;
+        disk.deviceId = diskPath;
+        disk.size = 64 * MiB;
+        disk.sectorSize = 512;
+        Reporter reporter;
+        QVERIFY2(probeLinuxCapacity(device, disk, reporter, &error), qPrintable(error));
+        QVERIFY2(
+            reporter.diagnostics.join(QLatin1Char('\n')).contains(QStringLiteral("all intact")),
+            qPrintable(reporter.diagnostics.join(QLatin1Char('\n'))));
+    }
+
+    // device-mapper maps the second half of a 64 MiB device back onto the first 32 MiB, as a
+    // counterfeit controller wraps its addresses.
+    void refusesADriveThatWrapsAroundThroughTheCapacityProbe()
+    {
+        if (!qEnvironmentVariableIsSet("USBRESTORE_TEST_LOOP")) {
+            QSKIP("Set USBRESTORE_TEST_LOOP=1 and run as root for disposable-image loop tests.");
+        }
+        QVERIFY(::geteuid() == 0);
+        const QString dmsetup = systemTool(QStringLiteral("dmsetup"));
+        if (dmsetup.isEmpty()) {
+            QSKIP("dmsetup is not installed.");
+        }
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile image(dir.filePath(QStringLiteral("image")));
+        QVERIFY(image.open(QIODevice::ReadWrite));
+        QVERIFY(image.resize(32 * MiB));
+        QString loopPath;
+        const int fd = attachScanningLoop(image.handle(), 512, &loopPath);
+        QVERIFY(fd >= 0);
+        const auto release = qScopeGuard([fd]() {
+            ::ioctl(fd, LOOP_CLR_FD, 0);
+            ::close(fd);
+        });
+
+        const QString name = QStringLiteral("usbrestore-fake-%1").arg(::getpid());
+        const QString half = QString::number(32 * MiB / 512);
+        QProcess create;
+        create.start(dmsetup, {QStringLiteral("create"), name});
+        QVERIFY(create.waitForStarted());
+        create.write(QStringLiteral("0 %1 linear %2 0\n%1 %1 linear %2 0\n").arg(half, loopPath).toLatin1());
+        create.closeWriteChannel();
+        QVERIFY(create.waitForFinished(15000));
+        if (create.exitCode() != 0) {
+            QSKIP(qPrintable(QStringLiteral("device-mapper is unavailable: %1")
+                                 .arg(QString::fromLocal8Bit(create.readAllStandardError()).trimmed())));
+        }
+        const auto remove = qScopeGuard([&dmsetup, &name]() {
+            QProcess::execute(dmsetup, {QStringLiteral("remove"), QStringLiteral("--retry"), name});
+        });
+        const QString fakePath = QStringLiteral("/dev/mapper/") + name;
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(fakePath), 5000);
+
+        QString error;
+        {
+            BlockDevice device(fakePath);
+            QVERIFY2(device.open(BlockDevice::Access::Exclusive, &error), qPrintable(error));
+            QCOMPARE(device.sizeInBytes(), std::uint64_t(64 * MiB));
+            DiskInfo disk;
+            disk.deviceId = fakePath;
+            disk.size = 64 * MiB;
+            disk.sectorSize = 512;
+            Reporter reporter;
+            QVERIFY(!probeLinuxCapacity(device, disk, reporter, &error));
+        }
+        QVERIFY2(error.contains(QStringLiteral("counterfeit")), qPrintable(error));
+        QVERIFY2(error.contains(formatByteSize(32 * MiB)), qPrintable(error));
+    }
+
     void explainsDeviceFailuresInPlainLanguage()
     {
         const QString busy = deviceErrorMessage(QStringLiteral("Could not open /dev/sdb"), EBUSY).english;

@@ -92,6 +92,33 @@ it is locked and dismounted. Volumes with no drive letter, found through
 `FindFirstVolumeW`, go through the same checks. A volume that may still have a
 letter is left to the letter pass, so protected letters stay untouched.
 
+### Capacity check
+
+The first write of a restore is a capacity check that finds counterfeit drives,
+which report more space than their flash holds. It adds no new way to write:
+
+- It runs after every check above, including the acknowledgement and the
+  identity re-check, and writes through the same verified handle the restore
+  uses: the exclusive Linux descriptor, or on Windows the open physical-drive
+  handle, reopened uncached with `ReOpenFile`, which can only reach the object
+  that handle already holds. On Windows it runs only after every partition and
+  volume has been removed and the drive locked.
+- It writes only inside the reported disk size: at most about 530 blocks of
+  64 KiB, under 35 MiB in all, on a power-of-two grid, at each smaller power
+  of two, and at the very end. Each block names its own offset and a random number for this run.
+  It then flushes, reads every block back past the host cache, and compares.
+- Cancelling is disabled from this step on, as for any destructive step; the
+  restore plan counts it as the first write.
+- A block missing, or found under another offset, stops the restore before the
+  old signatures are cleared or a partition table is written. The message says
+  roughly how much the drive really holds. The drive's earlier contents are no
+  longer intact, which the acknowledgement already covered.
+- It is a sample, not a surface test. Writes lost past the real size are
+  always caught. A controller that wraps its addresses is caught when the real
+  size is a power of two or a multiple of the grid spacing, as with the flash
+  counterfeits are built from. Only a full write and verify can rule out every
+  fake.
+
 ### Elevated-process hardening
 
 Windows:

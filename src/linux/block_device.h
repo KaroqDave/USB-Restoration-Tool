@@ -67,6 +67,14 @@ class BlockDevice {
         QString *displayError = nullptr);
     bool flush(QString *error = nullptr, QString *displayError = nullptr);
 
+    // Goes to the drive for anything written before the last flush(), which drops the cached copy.
+    bool readAt(
+        std::uint64_t offset,
+        qsizetype bytes,
+        QByteArray *data,
+        QString *error = nullptr,
+        QString *displayError = nullptr) const;
+
     bool rereadPartitionTable(QString *error = nullptr, QString *displayError = nullptr);
 
   private:

@@ -1158,7 +1158,7 @@ class GuiTests : public QObject {
         confirmErase(dialog);
         dialog.show();
         for (int step = 1; step <= firstDestructiveStepOf(linuxRestorePlan()); ++step) {
-            dialog.setProgress(step, 10, QStringLiteral("Writing"));
+            dialog.setProgress(step, linuxRestorePlan().size(), QStringLiteral("Writing"));
         }
         QTest::keyClick(&dialog, Qt::Key_Escape);
         QVERIFY(dialog.isVisible());
@@ -1271,8 +1271,8 @@ class GuiTests : public QObject {
         RestoreDialog dialog(exampleRequest(), linuxRestorePlan());
         confirmErase(dialog);
         dialog.show();
-        dialog.setProgress(1, 10, QStringLiteral("Checking"));
-        dialog.setProgress(2, 10, QStringLiteral("Identifying"));
+        dialog.setProgress(1, linuxRestorePlan().size(), QStringLiteral("Checking"));
+        dialog.setProgress(2, linuxRestorePlan().size(), QStringLiteral("Identifying"));
         if (failed) {
             dialog.finishFailure(QStringLiteral("Drive <example> stopped responding. Reconnect and try again."));
         } else {
@@ -2076,6 +2076,8 @@ class GuiTests : public QObject {
                 return QStringLiteral("Unmounting existing filesystems");
             case RestoreStep::OpenExclusive:
                 return QStringLiteral("Opening the device exclusively");
+            case RestoreStep::ProbeCapacity:
+                return QStringLiteral("Checking that the drive holds what it reports");
             case RestoreStep::ClearSignatures:
                 return QStringLiteral("Clearing old MBR, GPT and ISO signatures");
             case RestoreStep::WritePartitionTable:

@@ -18,6 +18,13 @@ All notable changes to this project are documented here. The format follows
   FAT32, 16 for ext4 and 32 for NTFS. FAT32 labels are shown and written in
   upper case. The Linux helper and both backends re-check the label against the
   chosen filesystem before anything is written.
+- Every restore first checks that the drive holds what it reports. It writes
+  tagged blocks across the drive, under 35 MiB in all, and reads them back
+  uncached. A drive that loses them or returns them at the wrong address is
+  refused as counterfeit before a partition table is written, with an estimate
+  of its real size. The check is the new first destructive step on both
+  platforms, so the GUI and the Linux helper (protocol version 6) must be
+  upgraded together.
 - The Windows release zip has a `.zip.sha256` checksum beside it, like the
   AppImage, `.deb` and `.rpm`.
 
