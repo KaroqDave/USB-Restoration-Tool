@@ -2,6 +2,7 @@
 #include "win/windows_device_watch.h"
 #include "win/windows_disk_service.h"
 #include "win/raw_disk.h"
+#include "win/volume_manager.h"
 #include "win/windows_util.h"
 #include "platform/translations.h"
 
@@ -200,6 +201,119 @@ class WmiTests : public QObject {
         QVERIFY(!service.restore(request, reporter, nullptr, &error));
         QCOMPARE(reporter.steps, 0);
         QVERIFY2(error.contains(QStringLiteral("at most 32")), qPrintable(error));
+    }
+
+    // Windows' automount gave the volume a letter between the check and the assignment.
+    void keepsTheLetterAutomountAssigned()
+    {
+        int assigns = 0;
+        QString current;
+        DriveLetterCalls calls;
+        calls.currentRoot = [&current]() { return current; };
+        calls.freeRoot = []() { return QStringLiteral("E:\\"); };
+        calls.assign = [&](const QString &) -> DWORD {
+            ++assigns;
+            current = QStringLiteral("E:\\");
+            return ERROR_DIR_NOT_EMPTY;
+        };
+        DWORD code = ERROR_GEN_FAILURE;
+        QCOMPARE(assignDriveLetter(calls, 5000, &code), QStringLiteral("E:\\"));
+        QCOMPARE(assigns, 1);
+    }
+
+    void movesOnWhenAnotherDeviceTakesTheLetter()
+    {
+        QString free = QStringLiteral("E:\\");
+        QStringList tried;
+        DriveLetterCalls calls;
+        calls.currentRoot = []() { return QString(); };
+        calls.freeRoot = [&free]() { return free; };
+        calls.assign = [&](const QString &root) -> DWORD {
+            tried.append(root);
+            if (root == QStringLiteral("E:\\")) {
+                free = QStringLiteral("F:\\");
+                return ERROR_DIR_NOT_EMPTY;
+            }
+            return ERROR_SUCCESS;
+        };
+        DWORD code = ERROR_GEN_FAILURE;
+        QCOMPARE(assignDriveLetter(calls, 5000, &code), QStringLiteral("F:\\"));
+        QCOMPARE(tried, QStringList({QStringLiteral("E:\\"), QStringLiteral("F:\\")}));
+    }
+
+    void reportsTheLastRefusedLetterAfterTheTimeout()
+    {
+        int assigns = 0;
+        DriveLetterCalls calls;
+        calls.currentRoot = []() { return QString(); };
+        calls.freeRoot = []() { return QStringLiteral("G:\\"); };
+        calls.assign = [&assigns](const QString &) -> DWORD {
+            ++assigns;
+            return ERROR_ACCESS_DENIED;
+        };
+        DWORD code = ERROR_SUCCESS;
+        QString refused;
+        QVERIFY(assignDriveLetter(calls, 600, &code, &refused).isEmpty());
+        QCOMPARE(code, static_cast<DWORD>(ERROR_ACCESS_DENIED));
+        QCOMPARE(refused, QStringLiteral("G:\\"));
+        QVERIFY(assigns >= 2);
+    }
+
+    void reportsWhenNoDriveLetterIsFree()
+    {
+        DriveLetterCalls calls;
+        calls.currentRoot = []() { return QString(); };
+        calls.freeRoot = []() { return QString(); };
+        calls.assign = [](const QString &) -> DWORD { return ERROR_SUCCESS; };
+        DWORD code = ERROR_GEN_FAILURE;
+        QVERIFY(assignDriveLetter(calls, 300, &code).isEmpty());
+        QCOMPARE(code, static_cast<DWORD>(ERROR_SUCCESS));
+    }
+
+    void waitsForAVolumeARefreshTookAway()
+    {
+        int attempts = 0;
+        const bool found = waitForVolumeOwnership(
+            [&attempts](DWORD *openError) {
+                ++attempts;
+                *openError = attempts < 3 ? ERROR_FILE_NOT_FOUND : ERROR_SUCCESS;
+                return attempts >= 3;
+            },
+            5000);
+        QVERIFY(found);
+        QCOMPARE(attempts, 3);
+    }
+
+    // Waiting out a refresh must not wait out a volume that answers for another disk.
+    void neverWaitsOutAVolumeOnAnotherDisk()
+    {
+        int attempts = 0;
+        QElapsedTimer timer;
+        timer.start();
+        const bool found = waitForVolumeOwnership(
+            [&attempts](DWORD *openError) {
+                ++attempts;
+                *openError = ERROR_SUCCESS;
+                return false;
+            },
+            10000);
+        QVERIFY(!found);
+        QCOMPARE(attempts, 1);
+        QVERIFY(timer.elapsed() < 5000);
+    }
+
+    void givesUpOnAVolumeThatNeverReopens()
+    {
+        int attempts = 0;
+        const bool found = waitForVolumeOwnership(
+            [&attempts](DWORD *openError) {
+                ++attempts;
+                *openError = ERROR_FILE_NOT_FOUND;
+                return false;
+            },
+            600);
+        QVERIFY(!found);
+        QVERIFY(attempts >= 2);
     }
 
     void explainsDeviceFailuresInPlainLanguage()

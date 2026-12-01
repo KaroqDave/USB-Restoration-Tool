@@ -19,6 +19,7 @@ namespace {
 constexpr int RefreshJobTimeoutMs = 60 * 1000;
 constexpr int DeleteJobTimeoutMs = 120 * 1000;
 constexpr int FormatJobTimeoutMs = 15 * 60 * 1000;
+constexpr int DriveLetterTimeoutMs = 10 * 1000;
 
 // From ntddvol.h, which the user-mode SDK headers leave out.
 constexpr DWORD IoctlVolumeIsOffline = CTL_CODE(IOCTL_VOLUME_BASE, 4, METHOD_BUFFERED, FILE_ANY_ACCESS);
@@ -439,36 +440,90 @@ QString VolumeManager::waitForVolumeOnDisk(
     return {};
 }
 
+QString assignDriveLetter(const DriveLetterCalls &calls, int timeoutMs, DWORD *lastError, QString *refusedRoot)
+{
+    QElapsedTimer timer;
+    timer.start();
+    DWORD refusal = ERROR_SUCCESS;
+    QString refused;
+    for (;;) {
+        const QString existing = calls.currentRoot();
+        if (!existing.isEmpty()) {
+            return existing;
+        }
+        const QString root = calls.freeRoot();
+        if (!root.isEmpty()) {
+            refusal = calls.assign(root);
+            if (refusal == ERROR_SUCCESS) {
+                return root;
+            }
+            refused = root;
+        }
+        if (timer.elapsed() >= timeoutMs) {
+            break;
+        }
+        QThread::msleep(250);
+    }
+    if (lastError) {
+        *lastError = refusal;
+    }
+    if (refusedRoot) {
+        *refusedRoot = refused;
+    }
+    return {};
+}
+
+bool waitForVolumeOwnership(const std::function<bool(DWORD *openError)> &isOnDisk, int timeoutMs)
+{
+    QElapsedTimer timer;
+    timer.start();
+    for (;;) {
+        DWORD openError = ERROR_SUCCESS;
+        if (isOnDisk(&openError)) {
+            return true;
+        }
+        if (openError == ERROR_SUCCESS || timer.elapsed() >= timeoutMs) {
+            return false;
+        }
+        QThread::msleep(250);
+    }
+}
+
 QString VolumeManager::mountVolume(const QString &volumeName, QString *error, QString *displayError) const
 {
-    const QString existing = firstDriveRootForVolume(volumeName);
-    if (!existing.isEmpty()) {
-        return existing;
-    }
+    DriveLetterCalls calls;
+    calls.currentRoot = [&volumeName]() { return firstDriveRootForVolume(volumeName); };
+    calls.freeRoot = []() { return firstAvailableDriveLetter(GetLogicalDrives()); };
+    calls.assign = [&volumeName](const QString &root) -> DWORD {
+        if (SetVolumeMountPointW(
+                reinterpret_cast<LPCWSTR>(root.utf16()), reinterpret_cast<LPCWSTR>(volumeName.utf16()))) {
+            return ERROR_SUCCESS;
+        }
+        const DWORD code = GetLastError();
+        return code == ERROR_SUCCESS ? ERROR_GEN_FAILURE : code;
+    };
 
-    const QString mountPoint = firstAvailableDriveLetter(GetLogicalDrives());
-    if (mountPoint.isEmpty()) {
+    DWORD code = ERROR_SUCCESS;
+    QString refused;
+    const QString root = assignDriveLetter(calls, DriveLetterTimeoutMs, &code, &refused);
+    if (!root.isEmpty()) {
+        return root;
+    }
+    if (code == ERROR_SUCCESS) {
         setRestoreError(
             error,
             displayError,
             restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "No available drive letter was found.")));
         return {};
     }
-
-    if (!SetVolumeMountPointW(
-            reinterpret_cast<LPCWSTR>(mountPoint.utf16()), reinterpret_cast<LPCWSTR>(volumeName.utf16()))) {
-        const DWORD code = GetLastError();
-        setRestoreError(
-            error,
-            displayError,
-            windowsErrorDetails(
-                restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not mount the restored volume at %1"))
-                    .arg(mountPoint),
-                code));
-        return {};
-    }
-
-    return mountPoint;
+    setRestoreError(
+        error,
+        displayError,
+        windowsErrorDetails(
+            restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not mount the restored volume at %1"))
+                .arg(refused),
+            code));
+    return {};
 }
 
 bool VolumeManager::volumePathBelongsToDisk(
@@ -493,6 +548,18 @@ bool VolumeManager::volumePathBelongsToDisk(
         restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "The restored volume no longer belongs to disk %1."))
             .arg(diskNumber));
     return false;
+}
+
+bool VolumeManager::confirmVolumeOnDisk(
+    const QString &volumeName, quint32 diskNumber, int timeoutMs, QString *error, QString *displayError) const
+{
+    const QString path = withoutTrailingSlash(volumeName);
+    if (waitForVolumeOwnership(
+            [&path, diskNumber](DWORD *openError) { return volumePathIsOnDisk(path, diskNumber, openError); },
+            timeoutMs)) {
+        return true;
+    }
+    return volumePathBelongsToDisk(volumeName, diskNumber, error, displayError);
 }
 
 bool VolumeManager::formatVolume(

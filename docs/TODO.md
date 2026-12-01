@@ -11,8 +11,9 @@
    Regenerate the README previews (`docs/development.md`, "The README's
    interface previews") on a machine with the usual fonts and the Qt SVG
    plugin: the main window now has a Volume label field.
-3. Check whether the Windows restore waits for the new volume and drive letter
-   with one check, like the Linux partition wait fixed on 2026-12-01.
+3. Done: Windows drive-letter and post-refresh volume races (see below). Only
+   the logic is tested; a real restore on Windows should confirm nothing else
+   changed.
 4. Design an optional fake-capacity check (write and read back across the
    drive). It is a new destructive step, so `SECURITY.md` changes first.
 
@@ -26,6 +27,14 @@
   Developer PowerShell. CI's `build-windows-preset` job covers the same steps.
 
 ## Recently completed
+
+- 2026-12-01: Audited the Windows steps after partitioning. Waiting for the new
+  volume already polled for 60 s. Two single checks could race: assigning a
+  drive letter (Windows automount may take the same letter first) and the
+  ownership check after `refreshDisk`. `assignDriveLetter()` and
+  `waitForVolumeOwnership()` now retry for 10 s; the second retries only an
+  open failure, never a volume on another disk. `test_wmi.cpp` stages both
+  races.
 
 - 2026-12-01: The volume label is a field in the main window. The rules moved
   from `restore_protocol` to `core/disk` as `checkVolumeLabel()`, per

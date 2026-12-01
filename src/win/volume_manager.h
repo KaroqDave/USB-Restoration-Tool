@@ -7,9 +7,33 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 #include <Windows.h>
 
 namespace usbrestore {
+
+// The decisions behind mountVolume() and confirmVolumeOnDisk(), with the Windows calls passed in
+// so tests can stage the races. Exposed for tests only.
+struct DriveLetterCalls {
+    // The volume's first drive root, empty while it has none.
+    std::function<QString()> currentRoot;
+    // A free drive root, empty when every letter is taken.
+    std::function<QString()> freeRoot;
+    // ERROR_SUCCESS, or why the volume could not be mounted there.
+    std::function<DWORD(const QString &root)> assign;
+};
+
+// Windows' automount can give the volume a letter between the check and the assignment, and
+// another device can take the chosen letter; both are retried until timeoutMs. Empty on failure,
+// with lastError and refusedRoot set to the last refusal, or ERROR_SUCCESS when no letter was free.
+QString
+assignDriveLetter(const DriveLetterCalls &calls, int timeoutMs, DWORD *lastError, QString *refusedRoot = nullptr);
+
+// isOnDisk opens the volume and says whether it sits on the disk; it sets its argument to the open
+// error, or ERROR_SUCCESS when the volume opened. Only an open failure is retried: a volume that
+// answers for another disk is refused at once.
+bool waitForVolumeOwnership(const std::function<bool(DWORD *openError)> &isOnDisk, int timeoutMs);
 
 class VolumeManager {
   public:
@@ -63,6 +87,15 @@ class VolumeManager {
 
     bool volumePathBelongsToDisk(
         const QString &volumeName, quint32 diskNumber, QString *error = nullptr, QString *displayError = nullptr) const;
+
+    // volumePathBelongsToDisk(), after giving a volume that a disk refresh briefly took away
+    // up to timeoutMs to come back.
+    bool confirmVolumeOnDisk(
+        const QString &volumeName,
+        quint32 diskNumber,
+        int timeoutMs,
+        QString *error = nullptr,
+        QString *displayError = nullptr) const;
 
     // Re-checks first that the volume still sits on diskNumber.
     bool formatVolume(

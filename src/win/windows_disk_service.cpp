@@ -21,6 +21,8 @@ namespace {
 constexpr int NewVolumeTimeoutMs = 60 * 1000;
 // Windows removes a volume only after its partition has left the layout.
 constexpr int OldVolumeTimeoutMs = 30 * 1000;
+// A refresh can take the new volume away briefly; it is not waited for after it answers for another disk.
+constexpr int RefreshedVolumeTimeoutMs = 10 * 1000;
 constexpr std::uint64_t MaximumWindowsFat32VolumeBytes = 32ull * 1024ull * 1024ull * 1024ull;
 
 quint32 windowsFat32AllocationUnitSize(const DiskInfo &disk)
@@ -331,7 +333,8 @@ bool WindowsDiskService::restore(
 
     beginStep(RestoreStep::RefreshNewVolume);
     if (!volumes.refreshDisk(disk.number, &failure.english, &reporter, &failure.display) ||
-        !volumes.volumePathBelongsToDisk(volumeName, disk.number, &failure.english, &failure.display)) {
+        !volumes.confirmVolumeOnDisk(
+            volumeName, disk.number, RefreshedVolumeTimeoutMs, &failure.english, &failure.display)) {
         return failOperation(restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "verify the new volume")));
     }
 

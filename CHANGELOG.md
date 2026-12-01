@@ -27,6 +27,14 @@ All notable changes to this project are documented here. The format follows
   as a partition" when udev briefly removes and re-adds it after the disk is
   closed. The check is retried until the partition settles, but a drive that
   was swapped for another is still refused at once.
+- On Windows, a restore no longer fails with "Could not mount the restored
+  volume" when Windows gives the new volume a drive letter at the same moment
+  the restore does, or another device takes the letter first. The restore
+  keeps the letter Windows assigned or tries the next free one for up to 10
+  seconds.
+- On Windows, the check that the new volume is on the restored disk waits up to
+  10 seconds for a volume the disk refresh briefly took away. A volume that
+  belongs to another disk is still refused at once.
 
 ## 1.9.5 - 2026-11-06
 
