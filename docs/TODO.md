@@ -31,6 +31,8 @@
   pull request run as the pre-release `preview-pr-N` and every green push to
   `main` as `nightly`, skipping a run a newer commit has overtaken;
   `preview-cleanup.yml` deletes `preview-pr-N` when the pull request closes.
+  A comment on the pull request links its preview and is edited on each publish.
+  The README's download table links Stable, Nightly and the releases list.
   `USBRESTORE_BUILD_LABEL` shows "PR N preview build R" or "nightly build R"
   beside the version; the helper and package versions stay `PROJECT_VERSION`.
 

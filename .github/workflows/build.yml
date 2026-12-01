@@ -293,6 +293,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      pull-requests: write
     concurrency:
       group: preview-${{ github.event.pull_request.number || 'nightly' }}
       cancel-in-progress: true
@@ -355,5 +356,22 @@ jobs:
           } > notes.md
 
           gh release delete "$tag" --cleanup-tag --yes || true
-          gh release create "$tag" assets/* \
-            --prerelease --latest=false --target "$target" --title "$title" --notes-file notes.md
+          url="$(gh release create "$tag" assets/* \
+            --prerelease --latest=false --target "$target" --title "$title" --notes-file notes.md)"
+          echo "Published $url"
+
+          # One comment per pull request, edited on each publish, so the download is one click away.
+          if [ "$EVENT" = pull_request ]; then
+            marker="<!-- usbrestore-preview-build -->"
+            body="$marker
+          **Preview build ready:** [$title]($url) ($LABEL, commit ${target:0:7}).
+
+          Windows zip, AppImage, .deb and .rpm, each with a .sha256. Use it only on drives whose contents do not matter."
+            existing="$(gh api "repos/$GH_REPO/issues/$PR_NUMBER/comments?per_page=100" \
+              --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))][0].id // empty")"
+            if [ -n "$existing" ]; then
+              gh api -X PATCH "repos/$GH_REPO/issues/comments/$existing" -f body="$body" > /dev/null
+            else
+              gh api -X POST "repos/$GH_REPO/issues/$PR_NUMBER/comments" -f body="$body" > /dev/null
+            fi
+          fi

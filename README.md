@@ -6,6 +6,7 @@
 
 [![Build](https://github.com/KaroqDave/USB-Restoration-Tool/actions/workflows/build.yml/badge.svg)](https://github.com/KaroqDave/USB-Restoration-Tool/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/KaroqDave/USB-Restoration-Tool?label=release)](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest)
+[![Nightly build](https://img.shields.io/badge/nightly-download-6b7280)](https://github.com/KaroqDave/USB-Restoration-Tool/releases/tag/nightly)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-087f70)](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-087f70)](LICENSE)
 
@@ -18,6 +19,17 @@ Built with Qt 6 for Windows and Linux. Tested across multiple devices and system
 > **Restoring erases every partition and file on the selected drive.** Check the
 > model and capacity before confirming. Only USB disks are eligible; system,
 > protected and read-only disks are refused.
+
+> [!TIP]
+> **New in 2.0**
+>
+> - **Counterfeit-drive check.** Every restore first checks that the drive really
+>   holds what it reports, and refuses a fake with an estimate of its real size.
+> - **Automatic drive detection.** The list updates by itself when a USB drive is
+>   plugged in or removed.
+> - **Your own volume label.** Name the new volume instead of always `USB`.
+>
+> Details are in [What's New in 2.0.0](#whats-new-in-200).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/app-dark.png">
@@ -46,7 +58,16 @@ animation are illustrative.
 
 ## Download and run
 
-Get a build from [Releases](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest).
+| Build | What it is | Download |
+| --- | --- | --- |
+| **Stable** | The latest full release. Use this one. | [Latest release](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest) |
+| **Nightly** | The newest `main`, rebuilt after every change. For testing. | [Nightly build](https://github.com/KaroqDave/USB-Restoration-Tool/releases/tag/nightly) |
+| **Previews** | One per open pull request, rebuilt on every push and titled "Preview of pull request #N". For testing a change before it is merged. | [All releases and pre-releases](https://github.com/KaroqDave/USB-Restoration-Tool/releases) |
+
+Nightly and preview builds are marked **Pre-release** and show their build label
+beside the version, such as "v2.0.0 · nightly build 42". Use them only on drives
+whose contents do not matter. Each ships the same files as a release, with a
+`.sha256` beside each one.
 
 ### Windows
 
@@ -113,23 +134,14 @@ If FUSE is unavailable, extract the AppImage and run it:
 sudo ./squashfs-root/AppRun
 ```
 
-### Preview builds
-
-Every pull request and every change to `main` is built and published as a
-pre-release: [**Nightly build**](https://github.com/KaroqDave/USB-Restoration-Tool/releases/tag/nightly)
-for `main`, and **Preview of pull request #N** for each open pull request. They
-show their build label beside the version. Use them only on drives whose
-contents do not matter; the [latest release](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest)
-is the one to rely on.
-
 ## Restore a drive
 
-1. Connect the USB drive and select it in the app. Drives appear and disappear
-   from the list as they are plugged in and removed; **Refresh** scans again on
-   demand.
+1. Connect the USB drive and select it in the app. **New in 2.0:** drives appear
+   and disappear from the list as they are plugged in and removed; **Refresh**
+   scans again on demand.
 2. Check its model, capacity and listed volumes.
-3. Choose the partition style, filesystem and volume label. GPT, exFAT and `USB`
-   are the defaults. Labels use letters A to Z, digits, spaces, `-` and `_`, up
+3. Choose the partition style, filesystem and volume label (**new in 2.0**). GPT,
+   exFAT and `USB` are the defaults. Labels use letters A to Z, digits, spaces, `-` and `_`, up
    to 11 characters for exFAT and FAT32, 16 for ext4 and 32 for NTFS. FAT32
    labels are written in upper case.
 4. Select **Restore USB**, read the summary, tick the acknowledgement and confirm.
@@ -137,7 +149,8 @@ is the one to rely on.
 The header cycles **Language: Auto**, **English**, and **German**; the choice is
 saved, and Auto uses German or English when that is the system language.
 
-Every restore starts by checking that the drive really holds what it reports.
+**New in 2.0:** every restore starts by checking that the drive really holds
+what it reports.
 It writes and reads back under 35 MiB spread across the drive, which takes
 seconds. A counterfeit drive, one that loses data written past its real size,
 stops the restore with a message saying roughly how much it really holds. The

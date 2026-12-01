@@ -313,7 +313,8 @@ release body.
 request from this repository as `preview-pr-N`, a push to `main` as `nightly`.
 Each is deleted and recreated on the next green run, unless a newer commit has
 already overtaken it, and `preview-cleanup.yml` deletes `preview-pr-N` when the
-pull request closes. Forks' pull requests are built but never published.
+pull request closes. Forks' pull requests are built but never published. For a
+pull request, the same job keeps one comment on it up to date with the link.
 
 The workflow sets `USBRESTORE_BUILD_LABEL`, which the GUI shows beside the
 version and in About. It is display only: the helper's announced version and
