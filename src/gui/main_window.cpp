@@ -46,6 +46,9 @@
 #ifndef USBRESTORE_APP_VERSION
 #define USBRESTORE_APP_VERSION "0.0.0-dev"
 #endif
+#ifndef USBRESTORE_BUILD_LABEL
+#define USBRESTORE_BUILD_LABEL ""
+#endif
 
 namespace usbrestore {
 
@@ -54,8 +57,17 @@ namespace {
 constexpr auto AppAuthor = "KaroqDave";
 constexpr auto AppProfileUrl = "https://github.com/KaroqDave/USB-Restoration-Tool";
 
-// Named once so the plan shown to the user and the label written cannot drift apart.
+// One plug raises a burst of device events; the rescan waits this long after the last.
 constexpr int DeviceChangeSettleMs = 750;
+
+// A preview build says so wherever the version appears, so a test result is never mistaken
+// for a release's.
+QString displayVersion()
+{
+    const QString label = QString::fromLatin1(USBRESTORE_BUILD_LABEL);
+    const QString version = QStringLiteral("v%1").arg(QString::fromLatin1(USBRESTORE_APP_VERSION));
+    return label.isEmpty() ? version : QStringLiteral("%1 · %2").arg(version, label);
+}
 
 // Small enough to sit comfortably on a laptop screen.
 constexpr int MinimumWindowWidth = 780;
@@ -271,7 +283,7 @@ QLayout *MainWindow::buildHeaderLayout()
     auto *utilities = new QVBoxLayout;
     utilities->setSpacing(6);
     auto *metadata = new QHBoxLayout;
-    auto *version = new QLabel(QStringLiteral("v%1").arg(QString::fromLatin1(USBRESTORE_APP_VERSION)));
+    auto *version = new QLabel(displayVersion());
     version->setObjectName(QStringLiteral("version"));
     metadata->addStretch();
     metadata->addWidget(version);
@@ -1212,18 +1224,25 @@ void MainWindow::showAbout()
     about.setWindowTitle(tr("About USB Restoration Tool"));
     about.setIconPixmap(QIcon(QStringLiteral(":/icons/app.svg")).pixmap(QSize(64, 64), devicePixelRatioF()));
     about.setText(tr("USB Restoration Tool %1").arg(QString::fromLatin1(USBRESTORE_APP_VERSION)));
-    about.setInformativeText(tr("A fresh start for your USB drive.\n\n"
-                                "Created by %1\n\n"
-                                "Restores a USB drive written by an ISO writer, Linux installer, or boot "
-                                "media tool to one GPT or MBR partition labelled USB. Choose exFAT, "
-                                "FAT32, or NTFS; Linux can also format ext4.\n\n"
-                                "Confirmation, progress and the result stay in one window. Nothing is "
-                                "erased until you tick the acknowledgement and confirm.\n\n"
-                                "Only USB disks are listed, and boot, system, offline, and read-only "
-                                "disks are refused.\n\n"
-                                "Published builds are a Windows portable package, a Debian package, a "
-                                "Fedora RPM, and a Linux AppImage.")
-                                 .arg(QString::fromLatin1(AppAuthor)));
+    const QString buildLabel = QString::fromLatin1(USBRESTORE_BUILD_LABEL);
+    const QString previewNote = buildLabel.isEmpty()
+                                    ? QString()
+                                    : tr("This is a preview build (%1). Test it only on drives whose contents do not "
+                                         "matter.\n\n")
+                                          .arg(buildLabel);
+    about.setInformativeText(
+        previewNote + tr("A fresh start for your USB drive.\n\n"
+                         "Created by %1\n\n"
+                         "Restores a USB drive written by an ISO writer, Linux installer, or boot "
+                         "media tool to one GPT or MBR partition with a label you choose. Choose exFAT, "
+                         "FAT32, or NTFS; Linux can also format ext4.\n\n"
+                         "Confirmation, progress and the result stay in one window. Nothing is "
+                         "erased until you tick the acknowledgement and confirm.\n\n"
+                         "Only USB disks are listed, and boot, system, offline, and read-only "
+                         "disks are refused.\n\n"
+                         "Published builds are a Windows portable package, a Debian package, a "
+                         "Fedora RPM, and a Linux AppImage.")
+                          .arg(QString::fromLatin1(AppAuthor)));
     about.setStandardButtons(QMessageBox::Ok);
     QPushButton *githubButton = about.addButton(tr("Open GitHub"), QMessageBox::ActionRole);
     about.exec();

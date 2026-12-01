@@ -2146,7 +2146,11 @@ class GuiTests : public QObject {
         QVERIFY(waitForScan(window));
         window.show();
         const QString version = QString::fromLatin1(USBRESTORE_APP_VERSION);
-        QCOMPARE(textOf<QLabel>(window, "version"), QStringLiteral("v%1").arg(version));
+        const QString buildLabel = QString::fromLatin1(USBRESTORE_BUILD_LABEL);
+        QCOMPARE(
+            textOf<QLabel>(window, "version"),
+            buildLabel.isEmpty() ? QStringLiteral("v%1").arg(version)
+                                 : QStringLiteral("v%1 · %2").arg(version, buildLabel));
 
         QString title;
         QString details;
@@ -2176,6 +2180,7 @@ class GuiTests : public QObject {
         QVERIFY(details.contains(QStringLiteral("Fedora RPM")));
         QVERIFY(details.contains(QStringLiteral("Linux AppImage")));
         QVERIFY(details.contains(QStringLiteral("ext4")));
+        QCOMPARE(details.contains(QStringLiteral("preview build")), !buildLabel.isEmpty());
         QVERIFY(hasGithub);
         window.close();
     }

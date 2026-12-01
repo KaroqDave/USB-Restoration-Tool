@@ -1,0 +1,22 @@
+name: Preview cleanup
+
+# The "preview-pr-N" pre-release from build.yml outlives its pull request otherwise.
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: write
+
+jobs:
+  delete-preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Delete the pre-release and its tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh release delete "preview-pr-$PR_NUMBER" --cleanup-tag --yes || echo "No preview to delete."

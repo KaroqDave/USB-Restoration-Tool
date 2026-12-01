@@ -7,6 +7,15 @@ on:
     branches: [main]
   workflow_dispatch:
 
+env:
+  # Shown beside the version so a preview is never mistaken for a release. Display only:
+  # see USBRESTORE_BUILD_LABEL in CMakeLists.txt. release.yml sets none.
+  USBRESTORE_BUILD_LABEL: >-
+    ${{ github.event_name == 'pull_request'
+      && format('PR {0} preview build {1}', github.event.pull_request.number, github.run_number)
+      || (github.ref == 'refs/heads/main' && format('nightly build {0}', github.run_number)
+      || format('dev build {0}', github.run_number)) }}
+
 jobs:
   # Pinned because clang-format releases disagree on some layouts; keep in step with docs/development.md.
   format:
@@ -31,6 +40,10 @@ jobs:
     uses: ./.github/workflows/rpm.yml
     with:
       artifact-name: usb-restoration-tool-rpm
+      build-label: ${{ github.event_name == 'pull_request'
+        && format('PR {0} preview build {1}', github.event.pull_request.number, github.run_number)
+        || (github.ref == 'refs/heads/main' && format('nightly build {0}', github.run_number)
+        || format('dev build {0}', github.run_number)) }}
 
   build-windows:
     runs-on: windows-latest
@@ -268,3 +281,79 @@ jobs:
             standalone/*.deb
             standalone/*.deb.sha256
           if-no-files-found: error
+
+  # Every green run of a pull request from this repository replaces the "preview-pr-N"
+  # pre-release, and every green push to main replaces "nightly", so a build can be
+  # downloaded and tried before it is released. A fork's build is never published here.
+  publish-preview:
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: [format, build-rpm, build-windows, build-windows-preset, build-linux, sanitizers, build-deb]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: preview-${{ github.event.pull_request.number || 'nightly' }}
+      cancel-in-progress: true
+
+    steps:
+      - name: Download the packages
+        uses: actions/download-artifact@v7
+        with:
+          pattern: usb-restoration-tool-*
+          path: assets
+          merge-multiple: true
+
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          LABEL: ${{ env.USBRESTORE_BUILD_LABEL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            tag="preview-pr-$PR_NUMBER"
+            title="Preview of pull request #$PR_NUMBER"
+            target="$PR_HEAD"
+            current="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq .head.sha)"
+            source="pull request #$PR_NUMBER at $target, merged into main for the build"
+            lifetime="It is replaced on every push to the pull request and deleted when the pull request closes."
+          else
+            tag="nightly"
+            title="Nightly build"
+            target="$GITHUB_SHA"
+            current="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+            source="main at $target"
+            lifetime="It is replaced on every push to main."
+          fi
+          # A slower run of an older commit must not replace a newer preview.
+          if [ "$current" != "$target" ]; then
+            echo "A newer commit ($current) superseded $target; not publishing."
+            exit 0
+          fi
+
+          {
+            echo "**A preview build, not a release.** Use it only on USB drives whose contents do not matter."
+            echo
+            echo "Built from $source by [this run]($RUN_URL). The app shows **$LABEL** beside its version."
+            echo
+            echo "| File | For |"
+            echo "| --- | --- |"
+            echo "| \`USB-Restoration-Tool-*.zip\` | Windows: extract and run \`usb-restoration-tool.exe\` |"
+            echo "| \`*.AppImage\` | Any Linux: \`chmod +x\`, then run it with \`sudo\` |"
+            echo "| \`*.deb\` | Ubuntu 24.04+, Debian 13+: \`sudo apt install ./<file>\` |"
+            echo "| \`*.rpm\` | Fedora 43+: \`sudo dnf install ./<file>\` |"
+            echo
+            echo "Each file has a \`.sha256\` beside it. The packages carry the upcoming version number, so"
+            echo "installing the real release of that version over a preview needs \`sudo apt reinstall\` or"
+            echo "\`sudo dnf reinstall\`. $lifetime"
+          } > notes.md
+
+          gh release delete "$tag" --cleanup-tag --yes || true
+          gh release create "$tag" assets/* \
+            --prerelease --latest=false --target "$target" --title "$title" --notes-file notes.md

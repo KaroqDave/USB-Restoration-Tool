@@ -307,6 +307,19 @@ manual validation.
 The release workflow checks the version and extracts that README section as the
 release body.
 
+### Preview builds
+
+`build.yml` publishes the packages of every green run as a pre-release: a pull
+request from this repository as `preview-pr-N`, a push to `main` as `nightly`.
+Each is deleted and recreated on the next green run, unless a newer commit has
+already overtaken it, and `preview-cleanup.yml` deletes `preview-pr-N` when the
+pull request closes. Forks' pull requests are built but never published.
+
+The workflow sets `USBRESTORE_BUILD_LABEL`, which the GUI shows beside the
+version and in About. It is display only: the helper's announced version and
+the package versions stay `PROJECT_VERSION`, which the packaging scripts check.
+Local and release builds leave it empty.
+
 ## Project structure
 
 | Directory | Responsibility |

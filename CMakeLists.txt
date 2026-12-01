@@ -1,10 +1,19 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(USBRestorationTool
-    VERSION 1.9.5
+    VERSION 2.0.0
     DESCRIPTION "Restore ISO-written USB drives to one clean volume"
     LANGUAGES CXX
 )
+
+# Shown beside the version in preview builds, such as "PR 17 preview build 42"; empty for
+# releases. Display only: the helper and the packages keep PROJECT_VERSION, which the
+# packaging scripts check the helper against.
+set(USBRESTORE_BUILD_LABEL "$ENV{USBRESTORE_BUILD_LABEL}" CACHE STRING "Label shown beside the version in preview builds")
+# No "#" or quotes: it travels as a compiler definition.
+if(NOT USBRESTORE_BUILD_LABEL MATCHES "^[-+. A-Za-z0-9]*$")
+    message(FATAL_ERROR "USBRESTORE_BUILD_LABEL may hold only letters, digits, spaces and -+.")
+endif()
 
 if(NOT WIN32 AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     message(FATAL_ERROR
@@ -217,7 +226,9 @@ endfunction()
 # separators in the UI strings are compiled as the UTF-8 that QStringLiteral expects.
 function(usbrestore_configure target)
     target_include_directories(${target} PRIVATE src)
-    target_compile_definitions(${target} PRIVATE USBRESTORE_APP_VERSION="${PROJECT_VERSION}")
+    target_compile_definitions(${target} PRIVATE
+        USBRESTORE_APP_VERSION="${PROJECT_VERSION}"
+        USBRESTORE_BUILD_LABEL="${USBRESTORE_BUILD_LABEL}")
     if(WIN32)
         target_compile_definitions(${target} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
     endif()
