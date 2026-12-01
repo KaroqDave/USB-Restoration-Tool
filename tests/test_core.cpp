@@ -1145,18 +1145,81 @@ class CoreTests : public QObject {
     // mkfs parses its own argv, so a label starting with "-" would read as an option.
     void refusesLabelsThatCouldBeReadAsOptions()
     {
-        QVERIFY(isValidVolumeLabel(QStringLiteral("USB")));
-        QVERIFY(isValidVolumeLabel(QStringLiteral("USB_1-2")));
-        QVERIFY(isValidVolumeLabel(QStringLiteral("11CHARSHERE")));
+        const auto valid = [](const char *label) {
+            return isValidVolumeLabel(QString::fromUtf8(label), FileSystemType::ExFat);
+        };
+        QVERIFY(valid("USB"));
+        QVERIFY(valid("USB_1-2"));
+        QVERIFY(valid("11CHARSHERE"));
 
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("-f")));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("-f /dev/sda")));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("12CHARSHERE!")));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("TWELVECHARSX")));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral(" USB")));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("USB ")));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("USB;rm -rf")));
-        QVERIFY(!isValidVolumeLabel(QString()));
+        QVERIFY(!valid("-f"));
+        QVERIFY(!valid("-f /dev/sda"));
+        QVERIFY(!valid("12CHARSHERE!"));
+        QVERIFY(!valid("TWELVECHARSX"));
+        QVERIFY(!valid(" USB"));
+        QVERIFY(!valid("USB "));
+        QVERIFY(!valid("USB;rm -rf"));
+        QVERIFY(!valid(""));
+    }
+
+    void givesEachFileSystemItsOwnLabelLength_data()
+    {
+        QTest::addColumn<FileSystemType>("fileSystem");
+        QTest::addColumn<int>("maximum");
+        QTest::newRow("exfat") << FileSystemType::ExFat << 11;
+        QTest::newRow("fat32") << FileSystemType::Fat32 << 11;
+        QTest::newRow("ntfs") << FileSystemType::Ntfs << 32;
+        QTest::newRow("ext4") << FileSystemType::Ext4 << 16;
+    }
+
+    void givesEachFileSystemItsOwnLabelLength()
+    {
+        QFETCH(FileSystemType, fileSystem);
+        QFETCH(int, maximum);
+        QCOMPARE(maxVolumeLabelLength(fileSystem), maximum);
+        QVERIFY(isValidVolumeLabel(QString(maximum, QLatin1Char('A')), fileSystem));
+        QVERIFY(!isValidVolumeLabel(QString(maximum + 1, QLatin1Char('A')), fileSystem));
+
+        QString reason;
+        QVERIFY(!checkVolumeLabel(QString(maximum + 1, QLatin1Char('A')), fileSystem, &reason));
+        QVERIFY2(reason.contains(QString::number(maximum)), qPrintable(reason));
+        QVERIFY(!checkVolumeLabel(QStringLiteral("Stick ä"), fileSystem, &reason));
+        QVERIFY2(reason.contains(QStringLiteral("letters A to Z")), qPrintable(reason));
+        QVERIFY(!checkVolumeLabel(QString(), fileSystem, &reason));
+        QCOMPARE(reason, QStringLiteral("Enter a volume label."));
+    }
+
+    // Windows shows FAT labels in upper case, so the plan and confirmation must already say so.
+    void storesFat32LabelsInUpperCase()
+    {
+        QCOMPARE(normalizedVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::Fat32), QStringLiteral("STICK 1"));
+        QCOMPARE(normalizedVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::ExFat), QStringLiteral("Stick 1"));
+        QVERIFY(isValidVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::ExFat));
+        QVERIFY(isValidVolumeLabel(QStringLiteral("STICK 1"), FileSystemType::Fat32));
+        QVERIFY(!isValidVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::Fat32));
+        QCOMPARE(defaultVolumeLabel(), QStringLiteral("USB"));
+    }
+
+    // The helper re-checks the label against the filesystem it was asked for, not the longest one.
+    void parsesLabelsAgainstTheirFileSystem()
+    {
+        const DiskInfo disk = healthyUsbDisk();
+        const QString longLabel = QStringLiteral("Backups from 2026");
+        RestoreArguments parsed;
+        QString error;
+        QVERIFY2(
+            parseRestoreArguments(
+                buildRestoreArguments(disk, PartitionStyle::Gpt, FileSystemType::Ntfs, longLabel), &parsed, &error),
+            qPrintable(error));
+        QCOMPARE(parsed.volumeLabel, longLabel);
+
+        QVERIFY(!parseRestoreArguments(
+            buildRestoreArguments(disk, PartitionStyle::Gpt, FileSystemType::ExFat, longLabel), &parsed, &error));
+        QVERIFY2(error.startsWith(QStringLiteral("--label")), qPrintable(error));
+        QVERIFY(!parseRestoreArguments(
+            buildRestoreArguments(disk, PartitionStyle::Gpt, FileSystemType::Fat32, QStringLiteral("Stick")),
+            &parsed,
+            &error));
     }
 
     void refusesMalformedArguments()

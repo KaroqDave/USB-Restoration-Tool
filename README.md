@@ -9,7 +9,8 @@
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-087f70)](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-087f70)](LICENSE)
 
-Restore an ISO-written or unusable USB drive to one partition labelled `USB`.
+Restore an ISO-written or unusable USB drive to one partition with a label you
+choose (`USB` by default).
 Choose **GPT or MBR** and **exFAT, FAT32 or NTFS**. Linux also supports **ext4**.
 
 Built with Qt 6 for Windows and Linux. Tested across multiple devices and systems.
@@ -118,7 +119,10 @@ sudo ./squashfs-root/AppRun
    from the list as they are plugged in and removed; **Refresh** scans again on
    demand.
 2. Check its model, capacity and listed volumes.
-3. Choose the partition style and filesystem. GPT and exFAT are the defaults.
+3. Choose the partition style, filesystem and volume label. GPT, exFAT and `USB`
+   are the defaults. Labels use letters A to Z, digits, spaces, `-` and `_`, up
+   to 11 characters for exFAT and FAT32, 16 for ext4 and 32 for NTFS. FAT32
+   labels are written in upper case.
 4. Select **Restore USB**, read the summary, tick the acknowledgement and confirm.
 
 The header cycles **Language: Auto**, **English**, and **German**; the choice is
@@ -128,7 +132,7 @@ saved, and Auto uses German or English when that is the system language.
 need remounting or drive-letter reassignment. Once destructive work starts, leave
 the drive connected until the operation finishes.
 
-The result is one volume labelled `USB`. Windows assigns a drive letter; Linux
+The result is one volume with the chosen label. Windows assigns a drive letter; Linux
 leaves mounting to the desktop.
 
 ## Troubleshooting

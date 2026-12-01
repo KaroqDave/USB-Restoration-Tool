@@ -24,6 +24,7 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
 #include <QMessageBox>
@@ -54,7 +55,6 @@ constexpr auto AppAuthor = "KaroqDave";
 constexpr auto AppProfileUrl = "https://github.com/KaroqDave/USB-Restoration-Tool";
 
 // Named once so the plan shown to the user and the label written cannot drift apart.
-const QString RestoreVolumeLabel = QStringLiteral("USB");
 constexpr int DeviceChangeSettleMs = 750;
 
 // Small enough to sit comfortably on a laptop screen.
@@ -347,6 +347,7 @@ QWidget *MainWindow::buildRestoreSection()
     connect(m_styleCombo, &QComboBox::currentIndexChanged, this, &MainWindow::updateRestoreState);
 
     m_fileSystemCombo = new QComboBox;
+    m_fileSystemCombo->setObjectName(QStringLiteral("fileSystem"));
     m_fileSystemCombo->setCursor(Qt::PointingHandCursor);
     for (const FileSystemType type : m_service.supportedFileSystems()) {
         m_fileSystemCombo->addItem(QString(), static_cast<int>(type));
@@ -354,7 +355,13 @@ QWidget *MainWindow::buildRestoreSection()
     styleComboPopup(m_fileSystemCombo);
     connect(m_fileSystemCombo, &QComboBox::currentIndexChanged, this, &MainWindow::updateRestoreState);
 
+    m_volumeLabelEdit = new QLineEdit(defaultVolumeLabel());
+    m_volumeLabelEdit->setObjectName(QStringLiteral("volumeLabel"));
+    m_volumeLabelEdit->setMaxLength(maxVolumeLabelLength(FileSystemType::Ntfs));
+    connect(m_volumeLabelEdit, &QLineEdit::textChanged, this, &MainWindow::updateRestoreState);
+
     m_planLabel = footnoteLabel();
+    m_planLabel->setObjectName(QStringLiteral("restorePlan"));
 
     m_statusLabel = new QLabel;
     m_statusLabel->setObjectName(QStringLiteral("statusBadge"));
@@ -371,16 +378,20 @@ QWidget *MainWindow::buildRestoreSection()
 
     m_partitionLabel = fieldLabel();
     m_filesystemLabel = fieldLabel();
+    m_volumeLabelCaption = fieldLabel();
+    m_volumeLabelCaption->setBuddy(m_volumeLabelEdit);
     layout->addWidget(m_partitionLabel, 0, 0);
     layout->addWidget(m_styleCombo, 1, 0);
     layout->addWidget(m_filesystemLabel, 2, 0);
     layout->addWidget(m_fileSystemCombo, 3, 0);
-    layout->addWidget(m_planLabel, 4, 0);
-    layout->setRowMinimumHeight(5, 6);
-    layout->addWidget(m_statusLabel, 6, 0);
-    layout->addWidget(m_detailLabel, 7, 0);
-    layout->setRowStretch(8, 1);
-    layout->addWidget(m_restoreButton, 9, 0);
+    layout->addWidget(m_volumeLabelCaption, 4, 0);
+    layout->addWidget(m_volumeLabelEdit, 5, 0);
+    layout->addWidget(m_planLabel, 6, 0);
+    layout->setRowMinimumHeight(7, 6);
+    layout->addWidget(m_statusLabel, 8, 0);
+    layout->addWidget(m_detailLabel, 9, 0);
+    layout->setRowStretch(10, 1);
+    layout->addWidget(m_restoreButton, 11, 0);
     return m_restoreCard;
 }
 
@@ -487,6 +498,13 @@ FileSystemType MainWindow::selectedFileSystem() const
     }
     const auto type = static_cast<FileSystemType>(m_fileSystemCombo->currentData().toInt());
     return isKnownFileSystem(type) ? type : FileSystemType::ExFat;
+}
+
+// Normalized, so the plan, the confirmation and the formatter all show what will be written.
+QString MainWindow::selectedVolumeLabel() const
+{
+    const QString typed = m_volumeLabelEdit ? m_volumeLabelEdit->text() : defaultVolumeLabel();
+    return normalizedVolumeLabel(typed, selectedFileSystem());
 }
 
 MainWindow::~MainWindow()
@@ -650,6 +668,7 @@ void MainWindow::updateRestoreState()
     if (m_scanning) {
         m_styleCombo->setEnabled(false);
         m_fileSystemCombo->setEnabled(false);
+        m_volumeLabelEdit->setEnabled(false);
         m_restoreButton->setEnabled(false);
         setStatus(StatusKind::Info, tr("Scanning for USB disks..."));
         return;
@@ -658,11 +677,12 @@ void MainWindow::updateRestoreState()
     const QString style = partitionStyleLabel(selectedPartitionStyle());
     const QString fileSystem = fileSystemTypeName(selectedFileSystem());
     m_planLabel->setText(tr("Erases all contents. Creates one %1 partition formatted %2, labelled %3.")
-                             .arg(style, fileSystem, RestoreVolumeLabel));
+                             .arg(style, fileSystem, selectedVolumeLabel()));
 
     if (!m_scanError.english.isEmpty()) {
         m_styleCombo->setEnabled(false);
         m_fileSystemCombo->setEnabled(false);
+        m_volumeLabelEdit->setEnabled(false);
         m_restoreButton->setEnabled(false);
         const QString detail = m_scanError.translated();
         setStatus(
@@ -674,6 +694,7 @@ void MainWindow::updateRestoreState()
     if (!disk) {
         m_styleCombo->setEnabled(false);
         m_fileSystemCombo->setEnabled(false);
+        m_volumeLabelEdit->setEnabled(false);
         m_restoreButton->setEnabled(false);
         setStatus(
             StatusKind::Info,
@@ -684,6 +705,7 @@ void MainWindow::updateRestoreState()
 
     m_styleCombo->setEnabled(true);
     m_fileSystemCombo->setEnabled(true);
+    m_volumeLabelEdit->setEnabled(true);
 
     QString reason;
     if (!isSafeRestoreTarget(*disk, m_guard, &reason, TextMode::Display)) {
@@ -696,6 +718,12 @@ void MainWindow::updateRestoreState()
         !m_service.canFormatFileSystem(selectedFileSystem(), *disk, nullptr, &reason)) {
         m_restoreButton->setEnabled(false);
         setStatus(StatusKind::Blocked, tr("This restore configuration cannot be used on this disk."), reason);
+        return;
+    }
+
+    if (!checkVolumeLabel(selectedVolumeLabel(), selectedFileSystem(), &reason, TextMode::Display)) {
+        m_restoreButton->setEnabled(false);
+        setStatus(StatusKind::Blocked, tr("This volume label cannot be used."), reason);
         return;
     }
 
@@ -737,8 +765,10 @@ void MainWindow::startRestore()
     const DiskInfo disk = *selected;
     const PartitionStyle style = selectedPartitionStyle();
     const FileSystemType fileSystem = selectedFileSystem();
+    const QString volumeLabel = selectedVolumeLabel();
     if (!canCreatePartitionLayout(style, disk, &reason, TextMode::Display) ||
-        !m_service.canFormatFileSystem(fileSystem, disk, nullptr, &reason)) {
+        !m_service.canFormatFileSystem(fileSystem, disk, nullptr, &reason) ||
+        !checkVolumeLabel(volumeLabel, fileSystem, &reason, TextMode::Display)) {
         QMessageBox::critical(this, tr("Restore refused"), reason);
         updateRestoreState();
         return;
@@ -748,7 +778,7 @@ void MainWindow::startRestore()
     request.disk = disk;
     request.style = style;
     request.fileSystem = fileSystem;
-    request.volumeLabel = RestoreVolumeLabel;
+    request.volumeLabel = volumeLabel;
     request.guard = m_guard;
     request.displayLanguage = m_translations ? m_translations->language() : Language::English;
 
@@ -784,6 +814,7 @@ void MainWindow::beginRestore(const RestoreRequest &request)
                                  disk.mountPoints.join(QStringLiteral(", ")),
                                  disk.labels.join(QStringLiteral(", "))));
     m_restoreFileSystem = request.fileSystem;
+    m_restoreVolumeLabel = request.volumeLabel;
 
     setRunning(true);
     setStatus(StatusKind::Running, tr("Restoring %1...").arg(disk.displayId));
@@ -911,7 +942,7 @@ void MainWindow::onRestoreCancelled()
 void MainWindow::onRestoreFinished(const QString &location)
 {
     const QString summary = tr("The disk is now one %1 volume labelled %2 at %3.")
-                                .arg(fileSystemTypeName(m_restoreFileSystem), RestoreVolumeLabel, location);
+                                .arg(fileSystemTypeName(m_restoreFileSystem), m_restoreVolumeLabel, location);
     if (m_restoreDialog) {
         m_restoreDialog->finishSuccess(summary);
     }
@@ -937,6 +968,7 @@ void MainWindow::setRunning(bool running)
     m_languageButton->setEnabled(!running);
     m_styleCombo->setEnabled(!running && selectedDisk() != nullptr);
     m_fileSystemCombo->setEnabled(!running && selectedDisk() != nullptr);
+    m_volumeLabelEdit->setEnabled(!running && selectedDisk() != nullptr);
 
     m_restoreButton->setEnabled(!running);
 
@@ -1044,6 +1076,7 @@ void MainWindow::applyTranslatedText()
     m_restoreCard->setTitle(tr("02 / Set up your restore"));
     m_partitionLabel->setText(tr("Partition layout"));
     m_filesystemLabel->setText(tr("Filesystem"));
+    m_volumeLabelCaption->setText(tr("Volume label"));
     {
         const QSignalBlocker styleBlocker(m_styleCombo);
         const int gpt = m_styleCombo->findData(static_cast<int>(PartitionStyle::Gpt));
@@ -1068,6 +1101,7 @@ void MainWindow::applyTranslatedText()
         }
     }
     m_fileSystemCombo->setAccessibleName(tr("Filesystem"));
+    m_volumeLabelEdit->setAccessibleName(tr("Volume label"));
     m_fileSystemCombo->setToolTip(
         tr("exFAT (recommended) works on Windows, Linux and macOS.\n"
            "FAT32 is for older devices; files cannot be larger than 4 GB.\n"

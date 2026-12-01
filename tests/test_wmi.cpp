@@ -179,6 +179,29 @@ class WmiTests : public QObject {
         QVERIFY(displayError.contains(QStringLiteral("MBR kann eine Partition")));
     }
 
+    // The GUI normalizes and checks the label, but the backend must not depend on that.
+    void refusesAnUnusableLabelBeforeAnyBackendStep()
+    {
+        struct Reporter : RestoreReporter {
+            int steps = 0;
+            void step(const RestoreMessage &) override { ++steps; }
+            void detail(const QString &) override {}
+            bool cancelRequested() const override { return false; }
+        } reporter;
+        WindowsDiskService service;
+        RestoreRequest request;
+        request.disk.deviceId = QStringLiteral("synthetic-review-device");
+        request.disk.size = 32ull * 1024 * 1024 * 1024;
+        request.disk.busType = UsbBusType;
+        request.disk.sectorSize = 512;
+        request.fileSystem = FileSystemType::Ntfs;
+        request.volumeLabel = QString(33, QLatin1Char('A'));
+        QString error;
+        QVERIFY(!service.restore(request, reporter, nullptr, &error));
+        QCOMPARE(reporter.steps, 0);
+        QVERIFY2(error.contains(QStringLiteral("at most 32")), qPrintable(error));
+    }
+
     void explainsDeviceFailuresInPlainLanguage()
     {
         const QString context = QStringLiteral("Could not clear old signatures on disk 7");

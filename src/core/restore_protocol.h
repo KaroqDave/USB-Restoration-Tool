@@ -87,8 +87,6 @@ struct RestoreArguments {
 // /sys/block, which is what rules out partitions.
 bool isPlausibleDeviceNodePath(const QString &path);
 
-bool isValidVolumeLabel(const QString &label);
-
 // Excludes the program name.
 QStringList buildRestoreArguments(
     const DiskInfo &disk,

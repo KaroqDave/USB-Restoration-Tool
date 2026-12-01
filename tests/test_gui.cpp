@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QLineEdit>
 #include <QDir>
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
@@ -194,7 +195,8 @@ class ExampleService : public DiskService {
         return true;
     }
     RestoreGuard restoreGuard() const override { return {}; }
-    QVector<FileSystemType> supportedFileSystems() const override { return {FileSystemType::ExFat}; }
+    QVector<FileSystemType> fileSystems{FileSystemType::ExFat};
+    QVector<FileSystemType> supportedFileSystems() const override { return fileSystems; }
     bool canFormatFileSystem(FileSystemType, const DiskInfo &, QString *, QString * = nullptr) const override
     {
         ++formatChecks;
@@ -1420,6 +1422,65 @@ class GuiTests : public QObject {
         QCOMPARE(service.received.volumeLabel, QStringLiteral("USB"));
         dialog->accept();
         window.close();
+    }
+
+    void restoresWithTheChosenVolumeLabel()
+    {
+        ExampleService service;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        window.show();
+        auto *label = find<QLineEdit>(window, "volumeLabel");
+        QCOMPARE(label->text(), QStringLiteral("USB"));
+        label->setText(QStringLiteral("Backups"));
+        QVERIFY(textOf<QLabel>(window, "restorePlan").contains(QStringLiteral("labelled Backups")));
+
+        QVERIFY(QMetaObject::invokeMethod(&window, "startRestore", Qt::DirectConnection));
+        auto *dialog = window.findChild<RestoreDialog *>();
+        QVERIFY(dialog);
+        QVERIFY(dialog->findChild<QLabel *>(QStringLiteral("erasePlan"))->text().contains(QStringLiteral("Backups")));
+        label->setText(QStringLiteral("Changed"));
+        confirmErase(*dialog);
+        QTRY_COMPARE(dialog->windowTitle(), QStringLiteral("Restore complete"));
+        QCOMPARE(service.received.volumeLabel, QStringLiteral("Backups"));
+        QVERIFY(find<QLabel>(*dialog, "restoreMessage")->text().contains(QStringLiteral("labelled Backups")));
+        dialog->accept();
+        window.close();
+    }
+
+    void showsFat32LabelsAsTheyWillBeWritten()
+    {
+        ExampleService service;
+        service.fileSystems = {FileSystemType::ExFat, FileSystemType::Fat32};
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        auto *fileSystem = find<QComboBox>(window, "fileSystem");
+        fileSystem->setCurrentIndex(fileSystem->findData(static_cast<int>(FileSystemType::Fat32)));
+        find<QLineEdit>(window, "volumeLabel")->setText(QStringLiteral("Stick"));
+        QVERIFY(textOf<QLabel>(window, "restorePlan").contains(QStringLiteral("labelled STICK")));
+        QVERIFY(find<QPushButton>(window, "restoreUsb")->isEnabled());
+    }
+
+    void refusesUnusableVolumeLabels_data()
+    {
+        QTest::addColumn<QString>("label");
+        QTest::newRow("empty") << QString();
+        QTest::newRow("option") << QStringLiteral("-f");
+        QTest::newRow("too-long-for-exfat") << QStringLiteral("TWELVECHARSX");
+        QTest::newRow("umlaut") << QStringLiteral("Müll");
+        QTest::newRow("trailing-space") << QStringLiteral("USB ");
+    }
+
+    void refusesUnusableVolumeLabels()
+    {
+        QFETCH(QString, label);
+        ExampleService service;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        find<QLineEdit>(window, "volumeLabel")->setText(label);
+        QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+        QVERIFY(textOf<QLabel>(window, "statusBadge").contains(QStringLiteral("volume label cannot be used")));
+        QCOMPARE(service.restores.load(), 0);
     }
 
     void requiresEraseAcknowledgementBeforeShowingProgress()

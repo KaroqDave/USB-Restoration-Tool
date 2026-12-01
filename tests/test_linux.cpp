@@ -175,6 +175,24 @@ class LinuxTests : public QObject {
         QCOMPARE(QLocale(), locale);
     }
 
+    // The GUI normalizes and checks the label, but the backend must not depend on that.
+    void refusesAnUnusableLabelBeforeAnyStep()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        RestoreRequest request;
+        request.disk.deviceId = dir.filePath(QStringLiteral("never-opened"));
+        request.disk.busType = UsbBusType;
+        request.disk.size = 32ull * 1024 * 1024 * 1024;
+        request.fileSystem = FileSystemType::Fat32;
+        request.volumeLabel = QStringLiteral("lowercase");
+        Reporter reporter;
+        QString english;
+        QVERIFY(!performLinuxRestore(request, reporter, nullptr, &english));
+        QVERIFY2(english.contains(QStringLiteral("letters A to Z")), qPrintable(english));
+        QCOMPARE(reporter.steps, 0);
+    }
+
     void translatesThePrivilegeHint()
     {
         Translations translations;

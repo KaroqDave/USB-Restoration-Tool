@@ -14,9 +14,6 @@ constexpr int MaxProtocolTextLength = 2000;
 
 constexpr int MaxDeviceNameLength = 64;
 
-// The exFAT limit; mkfs would silently truncate a longer label.
-constexpr int MaxVolumeLabelLength = 11;
-
 constexpr char DeviceNodePrefix[] = "/dev/";
 
 bool isDeviceNameCharacter(QChar character)
@@ -25,16 +22,6 @@ bool isDeviceNameCharacter(QChar character)
         return false;
     }
     return character.isLetterOrNumber() || character == QLatin1Char('_') || character == QLatin1Char('-');
-}
-
-// Narrower than exFAT allows: less to reason about across a privilege boundary.
-bool isVolumeLabelCharacter(QChar character)
-{
-    if (character > QChar(0x7F)) {
-        return false;
-    }
-    return character.isLetterOrNumber() || character == QLatin1Char(' ') || character == QLatin1Char('_') ||
-           character == QLatin1Char('-');
 }
 
 // Only the plain digits buildRestoreArguments() writes; QString::toULongLong()
@@ -86,28 +73,6 @@ bool isPlausibleDeviceNodePath(const QString &path)
 
     for (const QChar character : name) {
         if (!isDeviceNameCharacter(character)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool isValidVolumeLabel(const QString &label)
-{
-    if (label.isEmpty() || label.size() > MaxVolumeLabelLength) {
-        return false;
-    }
-
-    // No shell is involved, but mkfs would still parse a leading "-" as an option.
-    if (label.startsWith(QLatin1Char('-'))) {
-        return false;
-    }
-    if (label.trimmed() != label) {
-        return false;
-    }
-
-    for (const QChar character : label) {
-        if (!isVolumeLabelCharacter(character)) {
             return false;
         }
     }
@@ -228,11 +193,9 @@ bool parseRestoreArguments(const QStringList &arguments, RestoreArguments *parse
     if (!parseFileSystemType(fileSystem, &result.fileSystem)) {
         return fail(error, QStringLiteral("--filesystem must be \"exfat\", \"fat32\", \"ntfs\" or \"ext4\"."));
     }
-    if (!isValidVolumeLabel(result.volumeLabel)) {
-        return fail(
-            error,
-            QStringLiteral("--label must be 1 to %1 letters, digits, spaces, \"-\" or \"_\".")
-                .arg(MaxVolumeLabelLength));
+    QString labelProblem;
+    if (!checkVolumeLabel(result.volumeLabel, result.fileSystem, &labelProblem)) {
+        return fail(error, QStringLiteral("--label is not usable: %1").arg(labelProblem));
     }
 
     std::uint64_t number = 0;

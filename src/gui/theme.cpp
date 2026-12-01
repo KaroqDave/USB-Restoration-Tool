@@ -246,6 +246,18 @@ QComboBox {
 QComboBox:hover { border: 1px solid @accent; }
 QComboBox:focus { border: 1px solid @accent; }
 QComboBox:disabled { color: @mutedText; }
+QLineEdit {
+    background: @surfaceAlt;
+    color: @text;
+    border: 1px solid @border;
+    border-radius: 8px;
+    padding: 9px 12px;
+    min-height: 20px;
+    selection-background-color: @accent;
+    selection-color: @accentText;
+}
+QLineEdit:hover, QLineEdit:focus { border: 1px solid @accent; }
+QLineEdit:disabled { color: @mutedText; }
 QComboBox::drop-down {
     subcontrol-origin: padding;
     subcontrol-position: center right;

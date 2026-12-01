@@ -19,6 +19,7 @@ class QDialog;
 class QEvent;
 class QGroupBox;
 class QLabel;
+class QLineEdit;
 class QLayout;
 class QListWidget;
 class QPushButton;
@@ -94,6 +95,7 @@ class MainWindow : public QMainWindow {
     void beginRestore(const RestoreRequest &request);
     PartitionStyle selectedPartitionStyle() const;
     FileSystemType selectedFileSystem() const;
+    QString selectedVolumeLabel() const;
     const DiskInfo *selectedDisk() const;
     bool waitForRestoreThread(int timeoutMs = 30000);
 
@@ -120,6 +122,7 @@ class MainWindow : public QMainWindow {
 
     // The result describes the confirmed request, not a later selection.
     FileSystemType m_restoreFileSystem = FileSystemType::ExFat;
+    QString m_restoreVolumeLabel;
 
     QListWidget *m_diskList = nullptr;
     QLabel *m_subtitle = nullptr;
@@ -132,6 +135,7 @@ class MainWindow : public QMainWindow {
     QLabel *m_detailLabel = nullptr;
     QLabel *m_partitionLabel = nullptr;
     QLabel *m_filesystemLabel = nullptr;
+    QLabel *m_volumeLabelCaption = nullptr;
     QLabel *m_warningTitle = nullptr;
     QLabel *m_warningDetail = nullptr;
     QLabel *m_activityCaption = nullptr;
@@ -140,6 +144,7 @@ class MainWindow : public QMainWindow {
     QGroupBox *m_restoreCard = nullptr;
     QComboBox *m_styleCombo = nullptr;
     QComboBox *m_fileSystemCombo = nullptr;
+    QLineEdit *m_volumeLabelEdit = nullptr;
     QPushButton *m_refreshButton = nullptr;
     QPushButton *m_restoreButton = nullptr;
     QPushButton *m_themeButton = nullptr;

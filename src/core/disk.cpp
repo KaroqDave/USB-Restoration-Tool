@@ -3,6 +3,8 @@
 #include <QCoreApplication>
 #include <QtGlobal>
 
+#include <algorithm>
+
 namespace usbrestore {
 
 namespace {
@@ -100,6 +102,69 @@ QString partitionStyleLabel(PartitionStyle style, TextMode mode)
         break;
     }
     return coreText(QT_TRANSLATE_NOOP("usbrestore::Core", "Unknown"), mode);
+}
+
+QString defaultVolumeLabel()
+{
+    return QStringLiteral("USB");
+}
+
+int maxVolumeLabelLength(FileSystemType fileSystem)
+{
+    switch (fileSystem) {
+    case FileSystemType::Ntfs:
+        return 32;
+    case FileSystemType::Ext4:
+        return 16;
+    case FileSystemType::ExFat:
+    case FileSystemType::Fat32:
+        break;
+    }
+    return 11;
+}
+
+QString normalizedVolumeLabel(const QString &label, FileSystemType fileSystem)
+{
+    return fileSystem == FileSystemType::Fat32 ? label.toUpper() : label;
+}
+
+bool checkVolumeLabel(const QString &label, FileSystemType fileSystem, QString *reason, TextMode mode)
+{
+    const auto refuse = [reason](const QString &text) {
+        if (reason) {
+            *reason = text;
+        }
+        return false;
+    };
+    if (label.isEmpty()) {
+        return refuse(coreText(QT_TRANSLATE_NOOP("usbrestore::Core", "Enter a volume label."), mode));
+    }
+    if (label.size() > maxVolumeLabelLength(fileSystem)) {
+        return refuse(
+            coreText(QT_TRANSLATE_NOOP("usbrestore::Core", "%1 volume labels can be at most %2 characters."), mode)
+                .arg(fileSystemTypeName(fileSystem))
+                .arg(maxVolumeLabelLength(fileSystem)));
+    }
+    // Narrower than any of the filesystems allow: less to reason about across a privilege boundary.
+    const bool allowed = std::all_of(label.cbegin(), label.cend(), [](QChar character) {
+        return character <= QChar(0x7F) && (character.isLetterOrNumber() || character == QLatin1Char(' ') ||
+                                            character == QLatin1Char('_') || character == QLatin1Char('-'));
+    });
+    if (!allowed || label.startsWith(QLatin1Char('-')) || label.trimmed() != label ||
+        normalizedVolumeLabel(label, fileSystem) != label) {
+        return refuse(coreText(
+            QT_TRANSLATE_NOOP(
+                "usbrestore::Core",
+                "Use only letters A to Z, digits, spaces, hyphens and underscores. Do not start with a hyphen or "
+                "start or end with a space."),
+            mode));
+    }
+    return true;
+}
+
+bool isValidVolumeLabel(const QString &label, FileSystemType fileSystem)
+{
+    return checkVolumeLabel(label, fileSystem);
 }
 
 QString fileSystemTypeName(FileSystemType type)

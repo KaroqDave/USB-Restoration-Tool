@@ -77,6 +77,22 @@ bool parseFileSystemType(const QString &token, FileSystemType *type = nullptr);
 bool isKnownFileSystem(FileSystemType type);
 QString busTypeName(quint32 busType, TextMode mode = TextMode::English);
 
+// The label a new volume gets unless the user chooses another.
+QString defaultVolumeLabel();
+
+// The longest label the filesystem stores, in the ASCII characters allowed here: 11 for FAT32
+// and exFAT, 32 for NTFS, 16 for ext4.
+int maxVolumeLabelLength(FileSystemType fileSystem);
+
+// What the formatter writes: FAT32 keeps labels in upper case, as Windows shows them.
+QString normalizedVolumeLabel(const QString &label, FileSystemType fileSystem);
+
+// ASCII letters, digits, spaces, "_" and "-", within the filesystem's length, no leading "-"
+// (mkfs would read an option) and no surrounding spaces. FAT32 labels must already be normalized.
+bool checkVolumeLabel(
+    const QString &label, FileSystemType fileSystem, QString *reason = nullptr, TextMode mode = TextMode::English);
+bool isValidVolumeLabel(const QString &label, FileSystemType fileSystem);
+
 QString describeDisk(const DiskInfo &disk, TextMode mode = TextMode::English);
 
 } // namespace usbrestore

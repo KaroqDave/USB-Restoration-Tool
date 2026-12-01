@@ -13,7 +13,11 @@ All notable changes to this project are documented here. The format follows
   demand. Rescans wait while a restore or its confirmation is open, and keep
   the selected drive selected; if it is gone, nothing is selected rather than
   another drive.
-
+- The volume label can be chosen; `USB` stays the default. Labels use ASCII
+  letters, digits, spaces, `-` and `_`, up to 11 characters for exFAT and
+  FAT32, 16 for ext4 and 32 for NTFS. FAT32 labels are shown and written in
+  upper case. The Linux helper and both backends re-check the label against the
+  chosen filesystem before anything is written.
 - The Windows release zip has a `.zip.sha256` checksum beside it, like the
   AppImage, `.deb` and `.rpm`.
 

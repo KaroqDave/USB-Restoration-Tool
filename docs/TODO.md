@@ -6,10 +6,11 @@
 
 1. Done: automatic drive detection (see below). Check it on Windows with a
    real stick: plug, unplug and swap while a drive is selected.
-2. Let the user choose the volume label. `volumeLabel` already reaches the
-   formatter and the helper; add per-filesystem rules in core (FAT32 11
-   characters, exFAT 11, NTFS 32, ext4 16 bytes), a GUI field defaulting to
-   `USB`, helper re-validation and German strings.
+2. Done: user-chosen volume label (see below). Check on Windows that a lowercase
+   exFAT or NTFS label keeps its case and a FAT32 label comes out upper case.
+   Regenerate the README previews (`docs/development.md`, "The README's
+   interface previews") on a machine with the usual fonts and the Qt SVG
+   plugin: the main window now has a Volume label field.
 3. Check whether the Windows restore waits for the new volume and drive letter
    with one check, like the Linux partition wait fixed on 2026-12-01.
 4. Design an optional fake-capacity check (write and read back across the
@@ -25,6 +26,11 @@
   Developer PowerShell. CI's `build-windows-preset` job covers the same steps.
 
 ## Recently completed
+
+- 2026-12-01: The volume label is a field in the main window. The rules moved
+  from `restore_protocol` to `core/disk` as `checkVolumeLabel()`, per
+  filesystem; the helper's argument parser, `performLinuxRestore` and
+  `WindowsDiskService::restore` each re-check it before any step.
 
 - 2026-12-01: The drive list rescans on device changes.
   `DiskService::watchDevices` uses netlink uevents (kernel and udev groups) and

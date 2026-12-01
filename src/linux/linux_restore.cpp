@@ -503,8 +503,12 @@ bool performLinuxRestore(
     QString *displayError)
 {
     DiskInfo disk = request.disk;
-    if (!checkRestoreError(error, displayError, [&](QString *text, TextMode mode) {
-            return isSafeRestoreTarget(disk, request.guard, text, mode);
+    if (!checkRestoreError(
+            error,
+            displayError,
+            [&](QString *text, TextMode mode) { return isSafeRestoreTarget(disk, request.guard, text, mode); }) ||
+        !checkRestoreError(error, displayError, [&](QString *text, TextMode mode) {
+            return checkVolumeLabel(request.volumeLabel, request.fileSystem, text, mode);
         })) {
         return false;
     }

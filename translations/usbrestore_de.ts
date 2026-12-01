@@ -1066,6 +1066,18 @@ Meldung des Hilfsprogramms: %1</translation>
         <source>USB Restoration Tool is version %1, but its restore helper is from %2, so the two disagree about how a restore proceeds. This usually means a partly upgraded installation. Reinstall the application so both come from the same release.</source>
         <translation>USB Restoration Tool hat Version %1, sein Hilfsprogramm zur Wiederherstellung stammt jedoch aus %2. Die Abläufe stimmen daher nicht überein. Meist wurde die Installation nur teilweise aktualisiert. Installieren Sie die Anwendung neu, damit beide aus derselben Veröffentlichung stammen.</translation>
     </message>
+    <message>
+        <source>Enter a volume label.</source>
+        <translation>Geben Sie einen Volume-Namen ein.</translation>
+    </message>
+    <message>
+        <source>%1 volume labels can be at most %2 characters.</source>
+        <translation>Volume-Namen für %1 dürfen höchstens %2 Zeichen lang sein.</translation>
+    </message>
+    <message>
+        <source>Use only letters A to Z, digits, spaces, hyphens and underscores. Do not start with a hyphen or start or end with a space.</source>
+        <translation>Verwenden Sie nur die Buchstaben A bis Z, Ziffern, Leerzeichen, Bindestriche und Unterstriche. Der Name darf nicht mit einem Bindestrich beginnen und nicht mit einem Leerzeichen beginnen oder enden.</translation>
+    </message>
 </context>
 <context>
     <name>usbrestore::Disk</name>
@@ -1425,6 +1437,14 @@ Verfügbar als portables Windows-Paket, Debian-Paket, Fedora-RPM und Linux-AppIm
     <message>
         <source>No USB disks detected. Plug the drive in and it will appear here.</source>
         <translation>Keine USB-Laufwerke erkannt. Schließen Sie das Laufwerk an, dann erscheint es hier.</translation>
+    </message>
+    <message>
+        <source>This volume label cannot be used.</source>
+        <translation>Dieser Volume-Name kann nicht verwendet werden.</translation>
+    </message>
+    <message>
+        <source>Volume label</source>
+        <translation>Volume-Name</translation>
     </message>
 </context>
 <context>

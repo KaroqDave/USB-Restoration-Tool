@@ -24,7 +24,9 @@ Keep enumeration and restore separate so the helper does not need the GUI or
 
 Any local process can invoke the helper. Caller-supplied identity fields are
 claims to check, never authoritative device facts. Partition style, filesystem
-and label express the requested operation and are validated before use.
+and label express the requested operation and are validated before use; the
+label is checked against the requested filesystem's length and case rules in
+`checkVolumeLabel()`.
 
 Before restoring, the helper:
 

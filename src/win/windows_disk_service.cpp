@@ -173,8 +173,12 @@ bool WindowsDiskService::restore(
             &failure.english,
             &failure.display,
             [&](QString *text, TextMode mode) { return isSafeRestoreTarget(disk, request.guard, text, mode); }) ||
+        !checkRestoreError(
+            &failure.english,
+            &failure.display,
+            [&](QString *text, TextMode mode) { return canCreatePartitionLayout(request.style, disk, text, mode); }) ||
         !checkRestoreError(&failure.english, &failure.display, [&](QString *text, TextMode mode) {
-            return canCreatePartitionLayout(request.style, disk, text, mode);
+            return checkVolumeLabel(request.volumeLabel, request.fileSystem, text, mode);
         })) {
         return refuse();
     }
