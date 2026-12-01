@@ -516,7 +516,9 @@ class LinuxTests : public QObject {
             QSKIP(qPrintable(QStringLiteral("device-mapper is unavailable: %1")
                                  .arg(QString::fromLocal8Bit(create.readAllStandardError()).trimmed())));
         }
+        // udev probes the device after the test closes it; removing it mid-probe is refused as busy.
         const auto remove = qScopeGuard([&dmsetup, &name]() {
+            QProcess::execute(QStringLiteral("udevadm"), {QStringLiteral("settle")});
             QProcess::execute(dmsetup, {QStringLiteral("remove"), QStringLiteral("--retry"), name});
         });
         const QString fakePath = QStringLiteral("/dev/mapper/") + name;
