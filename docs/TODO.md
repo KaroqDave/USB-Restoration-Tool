@@ -8,9 +8,6 @@
    real stick: plug, unplug and swap while a drive is selected.
 2. Done: user-chosen volume label (see below). Check on Windows that a lowercase
    exFAT or NTFS label keeps its case and a FAT32 label comes out upper case.
-   Regenerate the README previews (`docs/development.md`, "The README's
-   interface previews") on a machine with the usual fonts and the Qt SVG
-   plugin: the main window now has a Volume label field.
 3. Done: Windows drive-letter and post-refresh volume races (see below). Only
    the logic is tested; a real restore on Windows should confirm nothing else
    changed.
