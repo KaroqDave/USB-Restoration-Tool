@@ -1422,6 +1422,10 @@ Verfügbar als portables Windows-Paket, Debian-Paket, Fedora-RPM und Linux-AppIm
         <source>A restore is still running. Wait for it to finish before closing. The disk has not been changed yet, but closing now would stop the restore.</source>
         <translation>Eine Wiederherstellung läuft noch. Warten Sie vor dem Schließen, bis sie abgeschlossen ist. Das Laufwerk wurde noch nicht verändert, aber das Schließen würde die Wiederherstellung abbrechen.</translation>
     </message>
+    <message>
+        <source>No USB disks detected. Plug the drive in and it will appear here.</source>
+        <translation>Keine USB-Laufwerke erkannt. Schließen Sie das Laufwerk an, dann erscheint es hier.</translation>
+    </message>
 </context>
 <context>
     <name>usbrestore::RestoreDialog</name>

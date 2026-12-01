@@ -151,7 +151,10 @@ class ExampleService : public DiskService {
     int outcome = 0;
     RestoreRequest received;
     DiskInfo disk = exampleDisk();
+    QVector<DiskInfo> leadingDisks;
     QVector<DiskInfo> extraDisks;
+    bool watchesDevices = false;
+    mutable std::function<void()> deviceChanged;
     mutable int formatChecks = 0;
     mutable std::atomic_int scans{0};
     bool diskPresent = true;
@@ -174,7 +177,16 @@ class ExampleService : public DiskService {
             QThread::msleep(1);
         }
         *error = scanError;
-        return diskPresent && scanError.english.isEmpty() ? QVector<DiskInfo>{disk} + extraDisks : QVector<DiskInfo>{};
+        return diskPresent && scanError.english.isEmpty() ? leadingDisks + QVector<DiskInfo>{disk} + extraDisks
+                                                          : QVector<DiskInfo>{};
+    }
+    std::unique_ptr<DeviceWatch> watchDevices(std::function<void()> changed) const override
+    {
+        if (!watchesDevices) {
+            return nullptr;
+        }
+        deviceChanged = std::move(changed);
+        return std::make_unique<DeviceWatch>();
     }
     bool refreshDisk(const DiskInfo &, DiskInfo *refreshedDisk, QString *, QString * = nullptr) const override
     {
@@ -568,6 +580,109 @@ class GuiTests : public QObject {
         QVERIFY(!textOf<QLabel>(window, "statusBadge").contains(scanning));
         QCOMPARE(service.restores.load(), 0);
         window.close();
+    }
+
+    void rescansOnceAfterABurstOfDeviceChanges()
+    {
+        ExampleService service;
+        service.watchesDevices = true;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        QVERIFY(service.deviceChanged);
+        QCOMPARE(service.scans.load(), 1);
+        QVERIFY(textOf<QLabel>(window, "diskCount").contains(QStringLiteral("1 USB disk")));
+
+        service.diskPresent = false;
+        for (int i = 0; i < 5; ++i) {
+            service.deviceChanged();
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 2, 5000);
+        QVERIFY(waitForScan(window));
+        QTest::qWait(1500);
+        QCOMPARE(service.scans.load(), 2);
+        QVERIFY(textOf<QLabel>(window, "diskCount").contains(QStringLiteral("it will appear here")));
+    }
+
+    void asksForRefreshWhenDevicesCannotBeWatched()
+    {
+        ExampleService service;
+        service.diskPresent = false;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        QVERIFY(!service.deviceChanged);
+        QVERIFY(textOf<QLabel>(window, "diskCount").contains(QStringLiteral("select Refresh")));
+    }
+
+    void keepsTheSelectedDiskWhenAnotherIsPluggedIn()
+    {
+        ExampleService service;
+        service.watchesDevices = true;
+        DiskInfo second = exampleDisk();
+        second.deviceId = QStringLiteral("/dev/second");
+        second.name = QStringLiteral("Second Flash Drive");
+        service.extraDisks = {second};
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        auto *list = find<QListWidget>(window, "diskList");
+        QCOMPARE(list->currentRow(), 0);
+        list->setCurrentRow(1);
+
+        DiskInfo third = exampleDisk();
+        third.deviceId = QStringLiteral("/dev/third");
+        third.name = QStringLiteral("Third Flash Drive");
+        service.leadingDisks = {third};
+        service.deviceChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 2, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(list->count(), 3);
+        QCOMPARE(list->currentRow(), 2);
+        QVERIFY(textOf<QLabel>(window, "detailTitle").contains(QStringLiteral("Second Flash Drive")));
+    }
+
+    // A replacement stick can take the removed one's device name between two scans.
+    void neverMovesTheSelectionOntoADifferentDrive()
+    {
+        ExampleService service;
+        service.watchesDevices = true;
+        service.disk.serialNumber = QStringLiteral("FIRST");
+        DiskInfo other = exampleDisk();
+        other.deviceId = QStringLiteral("/dev/other");
+        service.extraDisks = {other};
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        auto *list = find<QListWidget>(window, "diskList");
+        QCOMPARE(list->currentRow(), 0);
+
+        service.disk.serialNumber = QStringLiteral("SECOND");
+        service.deviceChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 2, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(list->count(), 2);
+        QCOMPARE(list->currentRow(), -1);
+        QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+        QCOMPARE(textOf<QLabel>(window, "detailTitle"), QStringLiteral("No disk selected"));
+    }
+
+    void waitsForTheRestoreDialogBeforeRescanning()
+    {
+        ExampleService service;
+        service.watchesDevices = true;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        window.show();
+        QVERIFY(QMetaObject::invokeMethod(&window, "startRestore", Qt::DirectConnection));
+        auto *dialog = window.findChild<RestoreDialog *>();
+        QVERIFY(dialog);
+        QVERIFY(dialog->isVisible());
+
+        service.deviceChanged();
+        QTest::qWait(1500);
+        QCOMPARE(service.scans.load(), 1);
+
+        dialog->findChild<QPushButton *>(QStringLiteral("cancelRestore"))->click();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 2, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(service.restores.load(), 0);
     }
 
     void retranslatesScanFailuresWithoutRescanning_data()

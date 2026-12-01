@@ -40,6 +40,7 @@
 #include <QVBoxLayout>
 
 #include <memory>
+#include <optional>
 
 #ifndef USBRESTORE_APP_VERSION
 #define USBRESTORE_APP_VERSION "0.0.0-dev"
@@ -54,6 +55,7 @@ constexpr auto AppProfileUrl = "https://github.com/KaroqDave/USB-Restoration-Too
 
 // Named once so the plan shown to the user and the label written cannot drift apart.
 const QString RestoreVolumeLabel = QStringLiteral("USB");
+constexpr int DeviceChangeSettleMs = 750;
 
 // Small enough to sit comfortably on a laptop screen.
 constexpr int MinimumWindowWidth = 780;
@@ -173,6 +175,12 @@ MainWindow::MainWindow(DiskService &service, Theme initialTheme, Translations *t
         appendLog(QStringLiteral("The application folder is not writable, so the log is being kept at %1")
                       .arg(m_logger.path()));
     }
+    m_rescanTimer = new QTimer(this);
+    m_rescanTimer->setSingleShot(true);
+    m_rescanTimer->setInterval(DeviceChangeSettleMs);
+    connect(m_rescanTimer, &QTimer::timeout, this, &MainWindow::rescanAfterDeviceChange);
+    m_deviceWatch = m_service.watchDevices([this]() { m_rescanTimer->start(); });
+
     applyTranslatedText();
     refreshDisks();
 }
@@ -285,11 +293,13 @@ QWidget *MainWindow::buildDiskSection()
     layout->setVerticalSpacing(10);
 
     m_diskList = new QListWidget;
+    m_diskList->setObjectName(QStringLiteral("diskList"));
     m_diskList->setMinimumHeight(156);
     m_diskList->setSelectionMode(QAbstractItemView::SingleSelection);
     connect(m_diskList, &QListWidget::currentRowChanged, this, &MainWindow::onSelectionChanged);
 
     m_diskCount = footnoteLabel();
+    m_diskCount->setObjectName(QStringLiteral("diskCount"));
 
     m_refreshButton = styledButton("secondary");
     m_refreshButton->setObjectName(QStringLiteral("refreshDisks"));
@@ -481,6 +491,7 @@ FileSystemType MainWindow::selectedFileSystem() const
 
 MainWindow::~MainWindow()
 {
+    m_deviceWatch.reset();
     // The scan reads through m_service; it must not outlive the window that started it.
     if (m_scanThread) {
         m_scanThread->wait();
@@ -494,6 +505,7 @@ void MainWindow::refreshDisks()
     }
 
     m_scanning = true;
+    m_rescanPending = false;
     m_refreshButton->setEnabled(false);
     m_diskList->setEnabled(false);
     updateRestoreState();
@@ -518,21 +530,55 @@ void MainWindow::refreshDisks()
     thread->start();
 }
 
+void MainWindow::rescanAfterDeviceChange()
+{
+    if (m_restoreRunning || m_scanning || (m_restoreDialog && m_restoreDialog->isVisible())) {
+        m_rescanPending = true;
+        return;
+    }
+    m_logger.log(QStringLiteral("A disk or mount changed; scanning again"));
+    refreshDisks();
+}
+
 void MainWindow::applyScan(QVector<DiskInfo> disks, const RestoreMessage &error, const RestoreGuard &guard)
 {
     m_scanning = false;
     m_refreshButton->setEnabled(!m_restoreRunning);
     m_diskList->setEnabled(!m_restoreRunning);
 
+    std::optional<DiskInfo> previous;
+    if (const DiskInfo *selected = selectedDisk()) {
+        previous = *selected;
+    }
+
     const QSignalBlocker blocker(*m_diskList);
     m_guard = guard;
     m_scanError = error;
     m_disks = std::move(disks);
     renderDisks();
+
+    // A rescan must never move the selection onto another drive, including one that took the
+    // selected drive's device name; with no earlier selection, the first drive is offered.
+    int row = previous || m_disks.isEmpty() ? -1 : 0;
+    if (previous) {
+        for (int i = 0; i < m_disks.size(); ++i) {
+            if (isSameRestoreTarget(*previous, m_disks.at(i))) {
+                row = i;
+                break;
+            }
+        }
+        if (row < 0) {
+            m_logger.log(QStringLiteral("%1 is no longer attached; nothing is selected").arg(describeDisk(*previous)));
+        }
+    }
+    m_diskList->setCurrentRow(row);
     onSelectionChanged();
 
     if (!m_scanError.english.isEmpty()) {
         m_logger.log(QStringLiteral("Scan failed: %1").arg(m_scanError.english));
+    }
+    if (m_rescanPending) {
+        m_rescanTimer->start();
     }
     emit scanFinished();
 }
@@ -549,14 +595,12 @@ void MainWindow::renderDisks()
     }
 
     if (m_disks.isEmpty()) {
-        m_diskCount->setText(tr("No USB disks detected. Plug the drive in and select Refresh."));
+        m_diskCount->setText(
+            m_deviceWatch ? tr("No USB disks detected. Plug the drive in and it will appear here.")
+                          : tr("No USB disks detected. Plug the drive in and select Refresh."));
     } else {
         m_diskCount->setText(
             m_disks.size() == 1 ? tr("1 USB disk detected.") : tr("%1 USB disks detected.").arg(m_disks.size()));
-    }
-
-    if (!m_disks.isEmpty()) {
-        m_diskList->setCurrentRow(0);
     }
 }
 
@@ -713,6 +757,11 @@ void MainWindow::startRestore()
     connect(m_restoreDialog, &RestoreDialog::restoreConfirmed, this, [this, request]() { beginRestore(request); });
     connect(m_restoreDialog, &RestoreDialog::cancelRequested, this, &MainWindow::cancelRestore);
     connect(m_restoreDialog, &RestoreDialog::openLogRequested, this, &MainWindow::openLogFile);
+    connect(m_restoreDialog, &QDialog::finished, this, [this]() {
+        if (m_rescanPending) {
+            m_rescanTimer->start();
+        }
+    });
     m_restoreDialog->show();
 }
 
@@ -945,7 +994,7 @@ void MainWindow::retranslateUi()
 
     applyTranslatedText();
 
-    // Rebuilding the list passes through row 0, which is not a selection to act on.
+    // Rebuilding the list clears the selection, which is not a change to act on.
     {
         const QSignalBlocker blocker(*m_diskList);
         const int row = m_diskList->currentRow();

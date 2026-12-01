@@ -313,8 +313,8 @@ release body.
 | --- | --- |
 | `src/core` | No OS headers. `disk.*` (the `DiskInfo` model), `safety.*` (every erase rule and the layout arithmetic), `partition_table.*` (GPT and MBR bytes, GPT's CRC-32), `restore_message.*` (bilingual messages, and each backend's step plan, which sets the step count and first destructive step) and `restore_protocol.*` (the GUI-to-helper protocol; its argument half is a trust boundary) |
 | `src/platform` | `disk_service.h`, the interface both backends implement; `restore_worker.*`, which turns progress calls into Qt signals; `logger.*`; `startup.h` |
-| `src/win` | WMI (`wmi.*`), `DeviceIoControl` on `\\.\PhysicalDriveN` (`raw_disk.*`), volumes and drive letters (`volume_manager.*`), enumeration and the `DiskService` (`windows_disk_service.*`), error text and process helpers (`windows_util.*`) |
-| `src/linux` | sysfs and mountinfo (`sysfs.*`), raw block I/O and the formatter's loop mapping (`block_device.*`), read-only enumeration (`linux_enumerate.*`), the privileged restore (`linux_restore.*`) and the `DiskService` over both (`linux_disk_service.*`) |
+| `src/win` | WMI (`wmi.*`), `DeviceIoControl` on `\\.\PhysicalDriveN` (`raw_disk.*`), volumes and drive letters (`volume_manager.*`), enumeration and the `DiskService` (`windows_disk_service.*`), error text and process helpers (`windows_util.*`), disk and volume arrival notifications (`windows_device_watch.*`) |
+| `src/linux` | sysfs and mountinfo (`sysfs.*`), raw block I/O and the formatter's loop mapping (`block_device.*`), read-only enumeration (`linux_enumerate.*`), the privileged restore (`linux_restore.*`) the `DiskService` over both (`linux_disk_service.*`), and uevent and mount-table notifications for the GUI (`linux_device_watch.*`) |
 | `src/helper` | `usb-restoration-helper`, the privileged Linux executable; Qt Core only, and nothing it is told is trusted |
 | `src/gui` | `main_window.*`, `restore_dialog.*` (confirmation, progress and result in one window), `theme.*`, `app_settings.*` |
 | `tests` | `test_core.cpp` (`src/core`), `test_gui.cpp` (offscreen widgets and an example disk service), `test_wmi.cpp` (Windows WMI encoding and job monitoring), `test_linux.cpp` (formatter mappings and loop-image re-reads); `fuzz_core.cpp` fuzzes the parsers and tables and replays `fuzz-corpus` |
@@ -324,6 +324,11 @@ release body.
 Backends supply OS facts and perform I/O. New safety rules belong in core, with
 tests. Add platforms through `DiskService`; keep the GUI and core independent of
 platform details. Filesystem choices also come from the service.
+
+`DiskService::watchDevices` tells the GUI when a disk or mount may have changed.
+It only prompts a debounced rescan: no restore decision reads it, and a rescan
+never moves an existing selection onto a different drive. The scan is deferred
+while a restore or its dialog is open.
 
 Windows uses WMI for partitioning and formatting and `DeviceIoControl` for raw
 access. WMI result `4096` means a job was queued and must be awaited. Linux keeps

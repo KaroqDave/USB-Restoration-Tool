@@ -11,6 +11,7 @@ class LinuxDiskService : public DiskService {
     PrivilegeMode privilegeMode() const override;
     QString privilegeHint() const override;
     QVector<DiskInfo> listUsbDisks(RestoreMessage *error = nullptr) const override;
+    std::unique_ptr<DeviceWatch> watchDevices(std::function<void()> changed) const override;
     bool refreshDisk(const DiskInfo &disk, DiskInfo *current, QString *error = nullptr, QString *displayError = nullptr)
         const override;
     RestoreGuard restoreGuard() const override;

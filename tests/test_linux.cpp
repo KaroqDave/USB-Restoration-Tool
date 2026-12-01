@@ -1,5 +1,6 @@
 #include "linux/linux_disk_service.h"
 #include "linux/linux_restore.h"
+#include "linux/linux_device_watch.h"
 #include "linux/block_device.h"
 #include "linux/linux_enumerate.h"
 #include "core/partition_table.h"
@@ -84,6 +85,12 @@ int attachScanningLoop(int backing, int sectorSize, QString *path)
 }
 
 // In 512-byte units whatever the sector size, as sysfs reports it.
+// The literal's embedded NULs included, its terminating one not.
+template <qsizetype N> QByteArray bytes(const char (&text)[N])
+{
+    return QByteArray(text, N - 1);
+}
+
 quint64 firstPartitionStart(const QString &diskPath)
 {
     const QString name = QFileInfo(diskPath).fileName();
@@ -361,6 +368,66 @@ class LinuxTests : public QObject {
     }
 
     // The errno a syscall reports is not what the person holding the drive needs.
+    void recognisesBlockDeviceUevents_data()
+    {
+        QTest::addColumn<QByteArray>("message");
+        QTest::addColumn<bool>("block");
+        const QByteArray kernelDisk = bytes(
+            "add@/devices/virtual/block/loop3\0ACTION=add\0"
+            "DEVPATH=/devices/virtual/block/loop3\0SUBSYSTEM=block\0DEVNAME=loop3\0");
+        QTest::newRow("kernel-block") << kernelDisk << true;
+        QTest::newRow("kernel-usb") << bytes("add@/devices/usb1\0ACTION=add\0SUBSYSTEM=usb\0") << false;
+        QByteArray udev = bytes("libudev\0");
+        udev.append(QByteArray(32, '\x07'));
+        udev.append(bytes("ACTION=change\0SUBSYSTEM=block\0DEVTYPE=disk\0"));
+        QTest::newRow("udev-block") << udev << true;
+        QTest::newRow("last-pair-unterminated") << bytes("ACTION=add\0SUBSYSTEM=block") << true;
+        QTest::newRow("value-prefix") << bytes("SUBSYSTEM=blockdev\0") << false;
+        QTest::newRow("key-suffix") << bytes("XSUBSYSTEM=block\0") << false;
+        QTest::newRow("empty") << QByteArray() << false;
+    }
+
+    void recognisesBlockDeviceUevents()
+    {
+        QFETCH(QByteArray, message);
+        QFETCH(bool, block);
+        QCOMPARE(isBlockDeviceUevent(message), block);
+    }
+
+    void reportsDiskAndMountChanges()
+    {
+        if (!qEnvironmentVariableIsSet("USBRESTORE_TEST_LOOP")) {
+            QSKIP("Set USBRESTORE_TEST_LOOP=1 and run as root for disposable-image loop tests.");
+        }
+        QVERIFY(::geteuid() == 0);
+        int changes = 0;
+        const auto watch = watchLinuxDevices([&changes]() { ++changes; });
+        QVERIFY(watch);
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile image(dir.filePath(QStringLiteral("image")));
+        QVERIFY(image.open(QIODevice::ReadWrite));
+        QVERIFY(image.resize(8 * MiB));
+        QString diskPath;
+        const int fd = attachScanningLoop(image.handle(), 512, &diskPath);
+        QVERIFY(fd >= 0);
+        {
+            const auto release = qScopeGuard([fd]() {
+                ::ioctl(fd, LOOP_CLR_FD, 0);
+                ::close(fd);
+            });
+            QTRY_VERIFY_WITH_TIMEOUT(changes > 0, 5000);
+        }
+
+        changes = 0;
+        const QString mountPoint = dir.filePath(QStringLiteral("mnt"));
+        QVERIFY(QDir().mkpath(mountPoint));
+        QCOMPARE(::mount("tmpfs", mountPoint.toLocal8Bit().constData(), "tmpfs", 0, "size=1m"), 0);
+        const auto unmount = qScopeGuard([&mountPoint]() { ::umount(mountPoint.toLocal8Bit().constData()); });
+        QTRY_VERIFY_WITH_TIMEOUT(changes > 0, 5000);
+    }
+
     void explainsDeviceFailuresInPlainLanguage()
     {
         const QString busy = deviceErrorMessage(QStringLiteral("Could not open /dev/sdb"), EBUSY).english;

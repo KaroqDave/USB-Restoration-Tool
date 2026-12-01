@@ -114,7 +114,9 @@ sudo ./squashfs-root/AppRun
 
 ## Restore a drive
 
-1. Connect the USB drive and select it in the app.
+1. Connect the USB drive and select it in the app. Drives appear and disappear
+   from the list as they are plugged in and removed; **Refresh** scans again on
+   demand.
 2. Check its model, capacity and listed volumes.
 3. Choose the partition style and filesystem. GPT and exFAT are the defaults.
 4. Select **Restore USB**, read the summary, tick the acknowledgement and confirm.

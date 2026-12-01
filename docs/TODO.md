@@ -2,6 +2,19 @@
 
 ## Next
 
+2.0 is planned as one release PR. In order:
+
+1. Done: automatic drive detection (see below). Check it on Windows with a
+   real stick: plug, unplug and swap while a drive is selected.
+2. Let the user choose the volume label. `volumeLabel` already reaches the
+   formatter and the helper; add per-filesystem rules in core (FAT32 11
+   characters, exFAT 11, NTFS 32, ext4 16 bytes), a GUI field defaulting to
+   `USB`, helper re-validation and German strings.
+3. Check whether the Windows restore waits for the new volume and drive letter
+   with one check, like the Linux partition wait fixed on 2026-12-01.
+4. Design an optional fake-capacity check (write and read back across the
+   drive). It is a new destructive step, so `SECURITY.md` changes first.
+
 - Confirm in CI that the Linux loop tests pass on the `sanitizers` and `.deb`
   jobs with the partition-wait fix below. The environment that made the fix
   could not scan loop partitions, so only CI can run those tests.
@@ -12,6 +25,13 @@
   Developer PowerShell. CI's `build-windows-preset` job covers the same steps.
 
 ## Recently completed
+
+- 2026-12-01: The drive list rescans on device changes.
+  `DiskService::watchDevices` uses netlink uevents (kernel and udev groups) and
+  `/proc/self/mountinfo` on Linux, and disk and volume interface notifications
+  on a message-only window on Windows. The GUI debounces bursts by 750 ms,
+  defers while a restore or its dialog is open, and reselects only a drive
+  `isSameRestoreTarget()` accepts. Only CI has built the Windows half.
 
 - 2026-12-01: Fixed the flaky loop test `rereadsPartitionTableAfterFormatting`.
   Closing the disk's writable descriptor makes udev re-read the partition table

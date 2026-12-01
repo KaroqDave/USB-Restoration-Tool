@@ -2,6 +2,7 @@
 
 #include "core/safety.h"
 #include "win/raw_disk.h"
+#include "win/windows_device_watch.h"
 #include "win/volume_manager.h"
 #include "win/windows_util.h"
 #include "win/wmi.h"
@@ -67,6 +68,11 @@ QString WindowsDiskService::privilegeHint() const
         "usbrestore::DiskService",
         "USB Restoration Tool needs Administrator permission to restore USB disks.\n\n"
         "Close this window and start the app again, approving the Windows permission prompt.");
+}
+
+std::unique_ptr<DeviceWatch> WindowsDiskService::watchDevices(std::function<void()> changed) const
+{
+    return watchWindowsDevices(std::move(changed));
 }
 
 QVector<DiskInfo> WindowsDiskService::listUsbDisks(RestoreMessage *error) const

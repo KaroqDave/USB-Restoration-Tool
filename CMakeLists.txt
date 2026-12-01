@@ -142,6 +142,8 @@ set(USBRESTORE_WIN_SOURCES
     src/win/raw_disk.h
     src/win/volume_manager.cpp
     src/win/volume_manager.h
+    src/win/windows_device_watch.cpp
+    src/win/windows_device_watch.h
     src/win/windows_disk_service.cpp
     src/win/windows_disk_service.h
     src/win/windows_util.cpp
@@ -172,6 +174,8 @@ set(USBRESTORE_LINUX_SOURCES
     ${USBRESTORE_LINUX_RESTORE_SOURCES}
     src/linux/helper_client.cpp
     src/linux/helper_client.h
+    src/linux/linux_device_watch.cpp
+    src/linux/linux_device_watch.h
     src/linux/linux_disk_service.cpp
     src/linux/linux_disk_service.h
 )
@@ -488,7 +492,8 @@ if(USBRESTORE_BUILD_TESTS)
 
     if(NOT WIN32)
         add_executable(usb-linux-tests tests/test_linux.cpp src/platform/translations.cpp
-            src/linux/linux_disk_service.cpp src/linux/helper_client.cpp ${USBRESTORE_LINUX_RESTORE_SOURCES})
+            src/linux/linux_disk_service.cpp src/linux/linux_device_watch.cpp src/linux/helper_client.cpp
+            ${USBRESTORE_LINUX_RESTORE_SOURCES})
         usbrestore_configure(usb-linux-tests)
         target_compile_definitions(usb-linux-tests PRIVATE USBRESTORE_HELPER_PATH="${USBRESTORE_HELPER_PATH}")
         target_link_libraries(usb-linux-tests PRIVATE ${USBRESTORE_TEST_CORE} Qt6::Test)

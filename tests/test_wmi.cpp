@@ -1,4 +1,5 @@
 #include "win/wmi.h"
+#include "win/windows_device_watch.h"
 #include "win/windows_disk_service.h"
 #include "win/raw_disk.h"
 #include "win/windows_util.h"
@@ -91,6 +92,15 @@ class WmiTests : public QObject {
     {
         if (m_comInitialized) {
             CoUninitialize();
+        }
+    }
+
+    // The window class outlives the first watch, so the second must reuse it.
+    void watchesDevicesMoreThanOnce()
+    {
+        for (int i = 0; i < 2; ++i) {
+            const auto watch = watchWindowsDevices([]() {});
+            QVERIFY(watch);
         }
     }
 

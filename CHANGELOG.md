@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The drive list updates by itself when a USB drive is plugged in or removed,
+  and on Linux when a drive is mounted or unmounted. Refresh still scans on
+  demand. Rescans wait while a restore or its confirmation is open, and keep
+  the selected drive selected; if it is gone, nothing is selected rather than
+  another drive.
+
 - The Windows release zip has a `.zip.sha256` checksum beside it, like the
   AppImage, `.deb` and `.rpm`.
 
