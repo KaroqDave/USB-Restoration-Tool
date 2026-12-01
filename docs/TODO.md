@@ -15,8 +15,9 @@
    wrapping drive only runs where the kernel has device-mapper, as on the CI
    runners. Try a restore of a genuine stick on Windows and note how long the
    check takes.
-5. Bump the version to 2.0.0, add the README's `## What's New in 2.0.0`, and
-   open the release PR.
+5. Version 2.0.0 is set and the README has its notes. Test the pull request's
+   preview build, then merge and tag `v2.0.0`; the release workflow does the
+   rest. Before tagging, set the date on the changelog's 2.0.0 heading.
 
 - On Windows, run `./scripts/build-standalone.ps1` with `pwsh` from an unelevated
   shell. CI cannot cover this: its runners are elevated. Check that it writes
@@ -25,6 +26,13 @@
   Developer PowerShell. CI's `build-windows-preset` job covers the same steps.
 
 ## Recently completed
+
+- 2026-12-01: Preview builds. `build.yml` publishes every green same-repository
+  pull request run as the pre-release `preview-pr-N` and every green push to
+  `main` as `nightly`, skipping a run a newer commit has overtaken;
+  `preview-cleanup.yml` deletes `preview-pr-N` when the pull request closes.
+  `USBRESTORE_BUILD_LABEL` shows "PR N preview build R" or "nightly build R"
+  beside the version; the helper and package versions stay `PROJECT_VERSION`.
 
 - 2026-12-01: Counterfeit-drive check. `core/capacity_probe.*` plans tagged
   64 KiB blocks on a power-of-two grid plus every smaller power of two and the

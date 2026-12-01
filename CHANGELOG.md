@@ -4,7 +4,10 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 2.0.0 - Unreleased
+
+Counterfeit-drive detection, a self-updating drive list and a chosen volume
+label. The helper protocol is version 6, so the app and helper upgrade together.
 
 ### Added
 

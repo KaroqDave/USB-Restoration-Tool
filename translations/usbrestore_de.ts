@@ -1427,30 +1427,6 @@ Volume-Namen: %6</translation>
         <translation>USB Restoration Tool %1</translation>
     </message>
     <message>
-        <source>A fresh start for your USB drive.
-
-Created by %1
-
-Restores a USB drive written by an ISO writer, Linux installer, or boot media tool to one GPT or MBR partition labelled USB. Choose exFAT, FAT32, or NTFS; Linux can also format ext4.
-
-Confirmation, progress and the result stay in one window. Nothing is erased until you tick the acknowledgement and confirm.
-
-Only USB disks are listed, and boot, system, offline, and read-only disks are refused.
-
-Published builds are a Windows portable package, a Debian package, a Fedora RPM, and a Linux AppImage.</source>
-        <translation>Ein Neuanfang für Ihr USB-Laufwerk.
-
-Entwickelt von %1
-
-Stellt ein USB-Laufwerk nach dem Beschreiben durch ein ISO-Programm, ein Linux-Installationsprogramm oder ein Tool für Startmedien wieder her. Erstellt eine GPT- oder MBR-Partition mit dem Namen USB. Wählen Sie exFAT, FAT32 oder NTFS; unter Linux ist auch ext4 verfügbar.
-
-Bestätigung, Fortschritt und Ergebnis bleiben in einem Fenster. Es wird erst gelöscht, wenn Sie das Kontrollkästchen aktivieren und bestätigen.
-
-Nur USB-Laufwerke werden angezeigt. Boot-, System-, Offline- und schreibgeschützte Laufwerke werden abgelehnt.
-
-Verfügbar als portables Windows-Paket, Debian-Paket, Fedora-RPM und Linux-AppImage.</translation>
-    </message>
-    <message>
         <source>Open GitHub</source>
         <translation>GitHub öffnen</translation>
     </message>
@@ -1485,6 +1461,38 @@ Verfügbar als portables Windows-Paket, Debian-Paket, Fedora-RPM und Linux-AppIm
     <message>
         <source>Volume label</source>
         <translation>Volume-Name</translation>
+    </message>
+    <message>
+        <source>This is a preview build (%1). Test it only on drives whose contents do not matter.
+
+</source>
+        <translation>Dies ist eine Vorabversion (%1). Testen Sie sie nur mit Laufwerken, deren Inhalt keine Rolle spielt.
+
+</translation>
+    </message>
+    <message>
+        <source>A fresh start for your USB drive.
+
+Created by %1
+
+Restores a USB drive written by an ISO writer, Linux installer, or boot media tool to one GPT or MBR partition with a label you choose. Choose exFAT, FAT32, or NTFS; Linux can also format ext4.
+
+Confirmation, progress and the result stay in one window. Nothing is erased until you tick the acknowledgement and confirm.
+
+Only USB disks are listed, and boot, system, offline, and read-only disks are refused.
+
+Published builds are a Windows portable package, a Debian package, a Fedora RPM, and a Linux AppImage.</source>
+        <translation>Ein Neuanfang für Ihr USB-Laufwerk.
+
+Entwickelt von %1
+
+Stellt ein USB-Laufwerk nach dem Beschreiben durch ein ISO-Programm, ein Linux-Installationsprogramm oder ein Tool für Startmedien wieder her. Erstellt eine GPT- oder MBR-Partition mit einem Namen Ihrer Wahl. Wählen Sie exFAT, FAT32 oder NTFS; unter Linux ist auch ext4 verfügbar.
+
+Bestätigung, Fortschritt und Ergebnis bleiben in einem Fenster. Es wird erst gelöscht, wenn Sie das Kontrollkästchen aktivieren und bestätigen.
+
+Nur USB-Laufwerke werden angezeigt. Boot-, System-, Offline- und schreibgeschützte Laufwerke werden abgelehnt.
+
+Verfügbar als portables Windows-Paket, Debian-Paket, Fedora-RPM und Linux-AppImage.</translation>
     </message>
 </context>
 <context>

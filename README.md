@@ -113,6 +113,15 @@ If FUSE is unavailable, extract the AppImage and run it:
 sudo ./squashfs-root/AppRun
 ```
 
+### Preview builds
+
+Every pull request and every change to `main` is built and published as a
+pre-release: [**Nightly build**](https://github.com/KaroqDave/USB-Restoration-Tool/releases/tag/nightly)
+for `main`, and **Preview of pull request #N** for each open pull request. They
+show their build label beside the version. Use them only on drives whose
+contents do not matter; the [latest release](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest)
+is the one to rely on.
+
 ## Restore a drive
 
 1. Connect the USB drive and select it in the app. Drives appear and disappear
@@ -152,7 +161,26 @@ it has been silent and guidance for the current stage.
 `usb-restoration-tool.log`, stored beside the executable or in per-user
 application data when that directory is not writable.
 
-## What's New in 1.9.5
+## What's New in 2.0.0
+
+- **Counterfeit drives are caught.** Every restore first writes and reads back
+  under 35 MiB spread across the drive. A drive that loses data past its real
+  size, or wraps it onto earlier addresses, is refused before it is
+  partitioned, with an estimate of what it really holds.
+- **The drive list keeps itself up to date.** Plugging in or removing a USB
+  drive rescans on its own, and on Linux so does mounting or unmounting one.
+  The selected drive stays selected; if it is unplugged, nothing is selected
+  instead of another drive.
+- **Choose the volume label.** `USB` stays the default. Labels can be up to 11
+  characters for exFAT and FAT32, 16 for ext4 and 32 for NTFS; FAT32 labels
+  are written in upper case.
+- More dependable on slow drives: Linux waits for the new partition to settle
+  instead of checking it once, and Windows retries when it gives the new
+  volume a drive letter at the same moment the restore does.
+- The restore helper protocol is now version 6. Upgrade the installed app and
+  helper together.
+
+### Previously, in 1.9.5
 
 - The window stays responsive while drives are scanned, at startup and on
   Refresh. Restore and Refresh wait for the scan, and the status says
@@ -164,18 +192,6 @@ application data when that directory is not writable.
   "2.00 TB" instead of "2 TiB".
 - Most of this release is internal cleanup. The safety checks, restore steps and
   helper protocol are unchanged. Upgrade the installed app and helper together.
-
-### Previously, in 1.9.0
-
-- German covers the windows, privilege dialog, restore steps, and refusals. The
-  header cycles **Language: Auto**, **English**, and **German**; the saved choice
-  is not applied while a restore is running.
-- German sizes and durations use a decimal comma. The activity log and log file
-  stay English.
-- An installed Linux build passes that language to the helper. Upgrade the
-  application and helper together. Linux requirements are unchanged.
-- If the German catalog cannot load, the interface stays English and the
-  application still opens.
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 
