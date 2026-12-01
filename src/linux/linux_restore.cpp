@@ -432,6 +432,69 @@ bool formatAndRereadPartitionTable(
     return true;
 }
 
+bool waitForNewPartition(
+    const QString &diskName,
+    std::uint64_t diskSequence,
+    int timeoutMs,
+    RestoreReporter &reporter,
+    QString *partitionPath,
+    QString *error,
+    QString *displayError)
+{
+    const QString path = devicePathFor(partitionNameFor(diskName, 1));
+    QString lastError;
+    QString lastDisplayError;
+    bool appeared = false;
+    QElapsedTimer timer;
+    timer.start();
+    qint64 lastWaitNote = 0;
+    while (true) {
+        if (QFileInfo::exists(path)) {
+            appeared = true;
+            // Reopened every attempt: a re-read can replace the node with a new device number.
+            BlockDevice partition(path);
+            if (partition.open(BlockDevice::Access::Inspect, &lastError, &lastDisplayError) &&
+                partition.verifyPartitionOf(diskName, std::nullopt, &lastError, &lastDisplayError)) {
+                if (!partition.verifyPartitionOf(diskName, diskSequence, error, displayError)) {
+                    return false;
+                }
+                if (partitionPath) {
+                    *partitionPath = path;
+                }
+                return true;
+            }
+        }
+        if (timer.elapsed() >= timeoutMs) {
+            break;
+        }
+        QThread::msleep(250);
+        // Slow media can take tens of seconds, and silence reads as a stall.
+        if (timer.elapsed() - lastWaitNote >= 5000) {
+            lastWaitNote = timer.elapsed();
+            reporter.detail(QStringLiteral("Still waiting for %1 (%2 s)").arg(path).arg(lastWaitNote / 1000));
+        }
+    }
+
+    if (appeared) {
+        if (error) {
+            *error = lastError;
+        }
+        if (displayError) {
+            *displayError = lastDisplayError;
+        }
+        return false;
+    }
+    setRestoreError(
+        error,
+        displayError,
+        restoreText(QT_TRANSLATE_NOOP(
+                        "usbrestore::Backend",
+                        "The new partition did not appear on %1 within %2 seconds. Unplug the drive, "
+                        "plug it back in and run the restore again."))
+            .arg(devicePathFor(diskName), timeoutMs / 1000));
+    return false;
+}
+
 bool performLinuxRestore(
     const RestoreRequest &request,
     RestoreReporter &reporter,
@@ -616,34 +679,15 @@ bool performLinuxRestore(
     device.close();
 
     reportPlannedStep(steps, reporter, RestoreStep::WaitForPartition, request);
-    const QString diskName = QFileInfo(disk.deviceId).fileName();
-    const QString partitionPath = devicePathFor(partitionNameFor(diskName, 1));
-    QElapsedTimer timer;
-    timer.start();
-    qint64 lastWaitNote = 0;
-    while (!QFileInfo::exists(partitionPath) && timer.elapsed() < NewPartitionTimeoutMs) {
-        QThread::msleep(250);
-        // Slow media can take tens of seconds, and silence reads as a stall.
-        if (timer.elapsed() - lastWaitNote >= 5000) {
-            lastWaitNote = timer.elapsed();
-            reporter.detail(QStringLiteral("Still waiting for %1 (%2 s)").arg(partitionPath).arg(lastWaitNote / 1000));
-        }
-    }
-    if (!QFileInfo::exists(partitionPath)) {
-        setRestoreError(
+    QString partitionPath;
+    if (!waitForNewPartition(
+            QFileInfo(disk.deviceId).fileName(),
+            diskSequence,
+            NewPartitionTimeoutMs,
+            reporter,
+            &partitionPath,
             error,
-            displayError,
-            restoreText(QT_TRANSLATE_NOOP(
-                            "usbrestore::Backend",
-                            "The new partition did not appear on %1 within %2 seconds. Unplug the drive, "
-                            "plug it back in and run the restore again."))
-                .arg(disk.deviceId, NewPartitionTimeoutMs / 1000));
-        return false;
-    }
-
-    BlockDevice partition(partitionPath);
-    if (!partition.open(BlockDevice::Access::Inspect, error, displayError) ||
-        !partition.verifyPartitionOf(diskName, diskSequence, error, displayError)) {
+            displayError)) {
         return false;
     }
 

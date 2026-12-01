@@ -2,15 +2,9 @@
 
 ## Next
 
-- Fix the flaky Linux loop test `rereadsPartitionTableAfterFormatting`. CI
-  failed it on 2026-10-24 (`4096-mkfs-failed`, the partition start check) and on
-  2026-11-06 (`4096-formatted`: "/dev/loop0p1 did not appear as a partition of
-  /dev/loop0"); both passed on rerun. The test opens `p1` as soon as the node
-  exists, then checks `/sys/block/<disk>/<partition>` once, which can race the
-  kernel's partition re-read, or a node left over from the previous data row.
-  Wait for the sysfs entry as well, then decide whether
-  `performLinuxRestore`'s single `verifyPartitionOf()` call needs the same
-  wait on slow media.
+- Confirm in CI that the Linux loop tests pass on the `sanitizers` and `.deb`
+  jobs with the partition-wait fix below. The environment that made the fix
+  could not scan loop partitions, so only CI can run those tests.
 - On Windows, run `./scripts/build-standalone.ps1` with `pwsh` from an unelevated
   shell. CI cannot cover this: its runners are elevated. Check that it writes
   `USB-Restoration-Tool-<version>.zip.sha256` beside the zip.
@@ -19,6 +13,12 @@
 
 ## Recently completed
 
+- 2026-12-01: Fixed the flaky loop test `rereadsPartitionTableAfterFormatting`.
+  Closing the disk's writable descriptor makes udev re-read the partition table
+  itself, so `p1` can vanish or belong to no disk for a moment. The restore and
+  the test now share `waitForNewPartition()`, which retries until `p1` is listed
+  under the disk and fails at once if the disk sequence is wrong. The test's
+  setup wait is now 15 s; CI once needed 3050 ms against the old 3 s timeout.
 - 2026-11-06: The Windows release zip gets a `.zip.sha256` beside it, in
   `sha256sum` format, like the AppImage, `.deb` and `.rpm`. The build and
   release workflows upload it. Only CI has run the script.

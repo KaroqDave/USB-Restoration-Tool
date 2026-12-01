@@ -38,6 +38,17 @@ bool formatAndRereadPartitionTable(
     QString *error,
     QString *displayError = nullptr);
 
+// The WaitForPartition check. Closing the disk makes udev re-read the table again, so the
+// partition can vanish or briefly belong to no disk; only a different disk instance is final.
+bool waitForNewPartition(
+    const QString &diskName,
+    std::uint64_t diskSequence,
+    int timeoutMs,
+    RestoreReporter &reporter,
+    QString *partitionPath,
+    QString *error,
+    QString *displayError = nullptr);
+
 // Reports its steps in the order of linuxRestorePlan().
 bool performLinuxRestore(
     const RestoreRequest &request,

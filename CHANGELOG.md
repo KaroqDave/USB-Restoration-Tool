@@ -11,6 +11,13 @@ All notable changes to this project are documented here. The format follows
 - The Windows release zip has a `.zip.sha256` checksum beside it, like the
   AppImage, `.deb` and `.rpm`.
 
+### Fixed
+
+- On Linux, a restore no longer reports that the new partition "did not appear
+  as a partition" when udev briefly removes and re-adds it after the disk is
+  closed. The check is retried until the partition settles, but a drive that
+  was swapped for another is still refused at once.
+
 ## 1.9.5 - 2026-11-06
 
 A responsive disk scan and a cleanup of duplicated code. Safety checks, restore

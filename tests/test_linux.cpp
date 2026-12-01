@@ -9,6 +9,7 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QProcess>
 #include <QScopeGuard>
@@ -748,7 +749,8 @@ class LinuxTests : public QObject {
             ::ioctl(scanningFd, LOOP_CLR_FD, 0);
             ::close(scanningFd);
         });
-        QTRY_COMPARE_WITH_TIMEOUT(firstPartitionStart(diskPath), quint64(2 * MiB / 512), 3000);
+        // Slow runners can take over 3 s to scan the table after the previous row released this loop number.
+        QTRY_COMPARE_WITH_TIMEOUT(firstPartitionStart(diskPath), quint64(2 * MiB / 512), 15000);
         // udev probing the old partition would hold it open and make BLKRRPART fail with EBUSY.
         QProcess::execute(QStringLiteral("udevadm"), {QStringLiteral("settle")});
 
@@ -802,10 +804,30 @@ class LinuxTests : public QObject {
         std::uint64_t current = 0;
         QVERIFY(device.diskSequence(&current));
         QCOMPARE(sequence, current);
+        // Closing the writable descriptor makes udev re-read the table, removing and re-adding p1.
         device.close();
-        BlockDevice partition(diskPath + QStringLiteral("p1"));
-        QTRY_VERIFY_WITH_TIMEOUT(partition.open(BlockDevice::Access::Inspect, &error), 3000);
-        QVERIFY2(partition.verifyPartitionOf(QFileInfo(diskPath).fileName(), sequence, &error), qPrintable(error));
+        const QString diskName = QFileInfo(diskPath).fileName();
+        QString partitionPath;
+        QVERIFY2(waitForNewPartition(diskName, sequence, 15000, reporter, &partitionPath, &error), qPrintable(error));
+        QCOMPARE(partitionPath, diskPath + QStringLiteral("p1"));
+
+        // Waiting out udev must not wait out a disk that was swapped for another.
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(!waitForNewPartition(diskName, sequence + 1, 15000, reporter, nullptr, &error));
+        QVERIFY2(error.contains(QStringLiteral("different disk")), qPrintable(error));
+        QVERIFY2(timer.elapsed() < 10000, qPrintable(QString::number(timer.elapsed())));
+    }
+
+    void reportsPartitionThatNeverAppeared()
+    {
+        Reporter reporter;
+        QString error;
+        QString partitionPath;
+        QVERIFY(
+            !waitForNewPartition(QStringLiteral("usbrestore-test-missing"), 1, 0, reporter, &partitionPath, &error));
+        QVERIFY(partitionPath.isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("did not appear on /dev/usbrestore-test-missing")), qPrintable(error));
     }
 };
 
