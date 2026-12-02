@@ -97,18 +97,20 @@ constexpr std::uint64_t GiB = 1024ull * 1024 * 1024;
 // A drive whose flash holds realBytes while it reports more. A wrapping controller stores
 // offset modulo realBytes; a dropping one ignores writes past realBytes and reads back zeros.
 struct SimulatedDrive {
-    enum class Fault { None, Wrap, Drop };
+    // Fail: writes past realBytes report an I/O error, as some controllers do.
+    enum class Fault { None, Wrap, Drop, Fail };
     Fault fault = Fault::None;
     std::uint64_t realBytes = 0;
     QHash<std::uint64_t, QByteArray> stored;
     int writes = 0;
     int failWriteAt = -1;
+    bool failFlush = false;
 
     CapacityProbeDevice device()
     {
         CapacityProbeDevice device;
         device.write = [this](std::uint64_t offset, const QByteArray &block) {
-            if (writes++ == failWriteAt) {
+            if (writes++ == failWriteAt || (fault == Fault::Fail && offset >= realBytes)) {
                 return false;
             }
             if (fault == Fault::Drop && offset >= realBytes) {
@@ -130,11 +132,19 @@ struct SimulatedDrive {
     }
 };
 
-CapacityVerdict probeSimulatedDrive(SimulatedDrive &drive, std::uint64_t reportedBytes, bool *completed = nullptr)
+CapacityVerdict probeSimulatedDrive(
+    SimulatedDrive &drive,
+    std::uint64_t reportedBytes,
+    bool *completed = nullptr,
+    CapacityProbeFailure *failure = nullptr)
 {
     const CapacityProbe probe = planCapacityProbe(reportedBytes, 512);
     CapacityVerdict verdict;
-    const bool ran = runCapacityProbe(probe, 0x1234567890ABCDEFull, drive.device(), &verdict);
+    CapacityProbeDevice device = drive.device();
+    if (drive.failFlush) {
+        device.flush = []() { return false; };
+    }
+    const bool ran = runCapacityProbe(probe, 0x1234567890ABCDEFull, device, &verdict, failure);
     if (completed) {
         *completed = ran;
     }
@@ -1340,6 +1350,47 @@ class CoreTests : public QObject {
         QCOMPARE(verdict.usableBytes, 0ull);
         QVERIFY(capacityProbeRefusal(QStringLiteral("/dev/sdx"), 8 * GiB, verdict)
                     .contains(QStringLiteral("does not read back")));
+    }
+
+    void explainsADriveThatFailsPastItsRealSize()
+    {
+        SimulatedDrive drive;
+        drive.fault = SimulatedDrive::Fault::Fail;
+        drive.realBytes = 16 * GiB;
+        bool completed = true;
+        CapacityProbeFailure failure;
+        probeSimulatedDrive(drive, 64 * GiB, &completed, &failure);
+        QVERIFY(!completed);
+        QVERIFY(failure.afterSuccessfulIo);
+        QCOMPARE(failure.offset, 16 * GiB);
+
+        const QString refusal = capacityProbeIoRefusal(
+            QStringLiteral("/dev/sdx"), 64 * GiB, failure, QStringLiteral("Could not write to /dev/sdx: I/O error"));
+        QVERIFY2(refusal.contains(formatByteSize(16 * GiB)), qPrintable(refusal));
+        QVERIFY2(refusal.contains(QStringLiteral("Counterfeit")), qPrintable(refusal));
+        QVERIFY2(refusal.contains(QStringLiteral("no longer intact")), qPrintable(refusal));
+        QVERIFY2(
+            refusal.endsWith(QStringLiteral("Details: Could not write to /dev/sdx: I/O error")), qPrintable(refusal));
+    }
+
+    // Failing on the very first write, or on the host's flush, says nothing about the real size.
+    void blamesNoCapacityForAFirstWriteOrFlushFailure()
+    {
+        SimulatedDrive first;
+        first.failWriteAt = 0;
+        CapacityProbeFailure failure;
+        failure.afterSuccessfulIo = true;
+        probeSimulatedDrive(first, 8 * GiB, nullptr, &failure);
+        QVERIFY(!failure.afterSuccessfulIo);
+        QCOMPARE(failure.offset, 0ull);
+
+        SimulatedDrive flush;
+        flush.failFlush = true;
+        failure.afterSuccessfulIo = true;
+        bool completed = true;
+        probeSimulatedDrive(flush, 8 * GiB, &completed, &failure);
+        QVERIFY(!completed);
+        QVERIFY(!failure.afterSuccessfulIo);
     }
 
     void stopsTheProbeOnAWriteError()

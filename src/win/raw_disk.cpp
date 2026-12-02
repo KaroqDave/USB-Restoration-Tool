@@ -356,6 +356,7 @@ bool RawDisk::probeCapacity(
     std::uint64_t diskSize,
     quint32 sectorSize,
     CapacityVerdict *verdict,
+    CapacityProbeFailure *probeFailure,
     RestoreReporter *reporter,
     QString *error,
     QString *displayError)
@@ -454,7 +455,7 @@ bool RawDisk::probeCapacity(
             reporter->detail(QStringLiteral("Capacity check %1% done").arg(quarter * 25));
         }
     };
-    if (!runCapacityProbe(probe, QRandomGenerator::system()->generate64(), calls, verdict)) {
+    if (!runCapacityProbe(probe, QRandomGenerator::system()->generate64(), calls, verdict, probeFailure)) {
         return false;
     }
     if (reporter) {

@@ -58,6 +58,7 @@ class RawDisk {
         std::uint64_t diskSize,
         quint32 sectorSize,
         CapacityVerdict *verdict,
+        CapacityProbeFailure *probeFailure = nullptr,
         RestoreReporter *reporter = nullptr,
         QString *error = nullptr,
         QString *displayError = nullptr);

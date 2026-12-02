@@ -12,6 +12,7 @@
 #include <QVector>
 
 #include <memory>
+#include <optional>
 
 class QCloseEvent;
 class QComboBox;
@@ -113,6 +114,7 @@ class MainWindow : public QMainWindow {
     // The scan runs off the GUI thread; Refresh and Restore wait for it.
     bool m_scanning = false;
     bool m_autoSelectFirstDisk = true;
+    std::optional<DiskInfo> m_selectionHeldThroughScanError;
     // A device change arrived while a scan, a restore or its dialog could not take a rescan.
     bool m_rescanPending = false;
     std::unique_ptr<DeviceWatch> m_deviceWatch;

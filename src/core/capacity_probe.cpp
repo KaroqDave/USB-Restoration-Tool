@@ -136,31 +136,45 @@ CapacityVerdict CapacityProbeJudge::verdict() const
 }
 
 bool runCapacityProbe(
-    const CapacityProbe &probe, std::uint64_t nonce, const CapacityProbeDevice &device, CapacityVerdict *verdict)
+    const CapacityProbe &probe,
+    std::uint64_t nonce,
+    const CapacityProbeDevice &device,
+    CapacityVerdict *verdict,
+    CapacityProbeFailure *failure)
 {
     const int total = static_cast<int>(probe.offsets.size()) * 2;
     int done = 0;
+    const auto failAt = [&](std::uint64_t offset, bool driveAccess) {
+        if (failure) {
+            failure->offset = offset;
+            failure->afterSuccessfulIo = driveAccess && done > 0;
+        }
+        return false;
+    };
     for (const std::uint64_t offset : probe.offsets) {
         if (!device.write(offset, capacityProbeBlock(probe, offset, nonce))) {
-            return false;
+            return failAt(offset, true);
         }
+        ++done;
         if (device.progress) {
-            device.progress(++done, total);
+            device.progress(done, total);
         }
     }
+    // A flush failure can be the host's cache, so it is not read as the drive running out.
     if (!device.flush()) {
-        return false;
+        return failAt(0, false);
     }
 
     CapacityProbeJudge judge(probe, nonce);
     for (const std::uint64_t offset : probe.offsets) {
         QByteArray block;
         if (!device.read(offset, &block)) {
-            return false;
+            return failAt(offset, true);
         }
         judge.check(offset, block);
+        ++done;
         if (device.progress) {
-            device.progress(++done, total);
+            device.progress(done, total);
         }
     }
     if (verdict) {
@@ -190,6 +204,24 @@ capacityProbeRefusal(const QString &disk, std::uint64_t reportedBytes, const Cap
                    "are no longer intact. Return or replace the drive."),
                mode)
         .arg(disk, formatByteSize(reportedBytes, mode), formatByteSize(verdict.usableBytes, mode));
+}
+
+QString capacityProbeIoRefusal(
+    const QString &disk,
+    std::uint64_t reportedBytes,
+    const CapacityProbeFailure &failure,
+    const QString &ioError,
+    TextMode mode)
+{
+    return coreText(
+               QT_TRANSLATE_NOOP(
+                   "usbrestore::Core",
+                   "%1 reports %2, but stopped working at about %3 during the capacity check. Counterfeit drives "
+                   "often fail like this past their real size; the drive may also be failing. The restore stopped "
+                   "during the capacity check, and the drive's earlier contents are no longer intact. Return or "
+                   "replace the drive. Details: %4"),
+               mode)
+        .arg(disk, formatByteSize(reportedBytes, mode), formatByteSize(failure.offset, mode), ioError);
 }
 
 } // namespace usbrestore

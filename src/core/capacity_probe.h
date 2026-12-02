@@ -65,16 +65,36 @@ struct CapacityProbeDevice {
     std::function<void(int done, int total)> progress;
 };
 
+// Where an I/O call failed. A failure after earlier calls succeeded is how many counterfeits
+// answer a write or read past their real size.
+struct CapacityProbeFailure {
+    std::uint64_t offset = 0;
+    bool afterSuccessfulIo = false;
+};
+
 // Writes every block in ascending order, so a wrapped write overwrites a lower block that was
 // written first, then flushes and reads every block back. False on an I/O error.
 bool runCapacityProbe(
-    const CapacityProbe &probe, std::uint64_t nonce, const CapacityProbeDevice &device, CapacityVerdict *verdict);
+    const CapacityProbe &probe,
+    std::uint64_t nonce,
+    const CapacityProbeDevice &device,
+    CapacityVerdict *verdict,
+    CapacityProbeFailure *failure = nullptr);
 
 // Why a restore stopped on a counterfeit drive, for the person holding it.
 QString capacityProbeRefusal(
     const QString &disk,
     std::uint64_t reportedBytes,
     const CapacityVerdict &verdict,
+    TextMode mode = TextMode::English);
+
+// Why a restore stopped when the drive failed part way through the probe. ioError is the
+// device's own error, in the same text mode.
+QString capacityProbeIoRefusal(
+    const QString &disk,
+    std::uint64_t reportedBytes,
+    const CapacityProbeFailure &failure,
+    const QString &ioError,
     TextMode mode = TextMode::English);
 
 } // namespace usbrestore

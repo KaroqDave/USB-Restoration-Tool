@@ -502,10 +502,18 @@ class LinuxTests : public QObject {
             qPrintable(reporter.diagnostics.join(QLatin1Char('\n'))));
     }
 
-    // device-mapper maps the second half of a 64 MiB device back onto the first 32 MiB, as a
-    // counterfeit controller wraps its addresses.
-    void refusesADriveThatWrapsAroundThroughTheCapacityProbe()
+    // A 64 MiB device-mapper drive holding only 32 MiB. Its second half either maps back onto the
+    // first, as a wrapping controller does, or fails every access, as others do.
+    void refusesACounterfeitDriveThroughTheCapacityProbe_data()
     {
+        QTest::addColumn<QString>("secondHalf");
+        QTest::newRow("wraps") << QStringLiteral("linear %2 0");
+        QTest::newRow("fails") << QStringLiteral("error");
+    }
+
+    void refusesACounterfeitDriveThroughTheCapacityProbe()
+    {
+        QFETCH(QString, secondHalf);
         if (!qEnvironmentVariableIsSet("USBRESTORE_TEST_LOOP")) {
             QSKIP("Set USBRESTORE_TEST_LOOP=1 and run as root for disposable-image loop tests.");
         }
@@ -532,7 +540,11 @@ class LinuxTests : public QObject {
         QProcess create;
         create.start(dmsetup, {QStringLiteral("create"), name});
         QVERIFY(create.waitForStarted());
-        create.write(QStringLiteral("0 %1 linear %2 0\n%1 %1 linear %2 0\n").arg(half, loopPath).toLatin1());
+        create.write(QStringLiteral("0 %1 linear %2 0\n%1 %1 ")
+                         .append(secondHalf)
+                         .append(QLatin1Char('\n'))
+                         .arg(half, loopPath)
+                         .toLatin1());
         create.closeWriteChannel();
         QVERIFY(create.waitForFinished(15000));
         if (create.exitCode() != 0) {
@@ -559,8 +571,9 @@ class LinuxTests : public QObject {
             Reporter reporter;
             QVERIFY(!probeLinuxCapacity(device, disk, reporter, &error));
         }
-        QVERIFY2(error.contains(QStringLiteral("counterfeit")), qPrintable(error));
+        QVERIFY2(error.contains(QStringLiteral("counterfeit"), Qt::CaseInsensitive), qPrintable(error));
         QVERIFY2(error.contains(formatByteSize(32 * MiB)), qPrintable(error));
+        QVERIFY2(error.contains(QStringLiteral("no longer intact")), qPrintable(error));
     }
 
     void explainsDeviceFailuresInPlainLanguage()

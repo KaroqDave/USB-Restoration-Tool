@@ -441,13 +441,15 @@ bool probeLinuxCapacity(
         reporter.detail(QStringLiteral("Capacity check skipped: %1 is too small to probe").arg(disk.deviceId));
         return true;
     }
+    QString ioError;
+    QString ioDisplayError;
     CapacityProbeDevice calls;
     calls.write = [&](std::uint64_t offset, const QByteArray &block) {
-        return device.writeAt(offset, block, error, displayError);
+        return device.writeAt(offset, block, &ioError, &ioDisplayError);
     };
-    calls.flush = [&]() { return device.flush(error, displayError, BlockDevice::CacheInvalidation::Required); };
+    calls.flush = [&]() { return device.flush(&ioError, &ioDisplayError, BlockDevice::CacheInvalidation::Required); };
     calls.read = [&](std::uint64_t offset, QByteArray *block) {
-        return device.readAt(offset, static_cast<qsizetype>(probe.blockBytes), block, error, displayError);
+        return device.readAt(offset, static_cast<qsizetype>(probe.blockBytes), block, &ioError, &ioDisplayError);
     };
     int lastQuarter = 0;
     calls.progress = [&](int done, int total) {
@@ -459,7 +461,17 @@ bool probeLinuxCapacity(
     };
 
     CapacityVerdict verdict;
-    if (!runCapacityProbe(probe, QRandomGenerator::system()->generate64(), calls, &verdict)) {
+    CapacityProbeFailure failure;
+    if (!runCapacityProbe(probe, QRandomGenerator::system()->generate64(), calls, &verdict, &failure)) {
+        reporter.detail(QStringLiteral("Capacity check stopped at byte %1: %2").arg(failure.offset).arg(ioError));
+        setRestoreError(
+            error,
+            displayError,
+            failure.afterSuccessfulIo
+                ? RestoreMessage{
+                      capacityProbeIoRefusal(disk.deviceId, disk.size, failure, ioError),
+                      capacityProbeIoRefusal(disk.deviceId, disk.size, failure, ioDisplayError.isEmpty() ? ioError : ioDisplayError, TextMode::Display)}
+                : RestoreMessage{ioError, ioDisplayError.isEmpty() ? ioError : ioDisplayError});
         return false;
     }
     reporter.detail(QStringLiteral("Capacity check wrote and read back %1 blocks of %2 bytes: %3")

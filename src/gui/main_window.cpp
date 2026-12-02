@@ -576,10 +576,13 @@ void MainWindow::applyScan(QVector<DiskInfo> disks, const RestoreMessage &error,
     m_refreshButton->setEnabled(!m_restoreRunning);
     m_diskList->setEnabled(!m_restoreRunning);
 
-    std::optional<DiskInfo> previous;
+    std::optional<DiskInfo> previous = m_selectionHeldThroughScanError;
     if (const DiskInfo *selected = selectedDisk()) {
         previous = *selected;
     }
+    // A failed scan lists nothing, which says nothing about whether the selected drive is still there.
+    const bool scanFailed = !error.english.isEmpty();
+    m_selectionHeldThroughScanError = scanFailed ? previous : std::nullopt;
 
     const QSignalBlocker blocker(*m_diskList);
     m_guard = guard;
@@ -589,7 +592,7 @@ void MainWindow::applyScan(QVector<DiskInfo> disks, const RestoreMessage &error,
 
     // Keep an empty selection after a drive disappears, even if another device event arrives later.
     int row = m_autoSelectFirstDisk && !m_disks.isEmpty() ? 0 : -1;
-    if (previous) {
+    if (previous && !scanFailed) {
         for (int i = 0; i < m_disks.size(); ++i) {
             if (isSameRestoreTarget(*previous, m_disks.at(i))) {
                 row = i;
@@ -686,10 +689,9 @@ void MainWindow::updateRestoreState()
     if (m_restoreRunning) {
         return;
     }
+    // Device events start scans at any moment; disabling the settings would take the label field
+    // away mid-word. Only Restore waits for the scan.
     if (m_scanning) {
-        m_styleCombo->setEnabled(false);
-        m_fileSystemCombo->setEnabled(false);
-        m_volumeLabelEdit->setEnabled(false);
         m_restoreButton->setEnabled(false);
         setStatus(StatusKind::Info, tr("Scanning for USB disks..."));
         return;

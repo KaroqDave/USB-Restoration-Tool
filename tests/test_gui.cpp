@@ -615,6 +615,65 @@ class GuiTests : public QObject {
         QVERIFY(textOf<QLabel>(window, "diskCount").contains(QStringLiteral("select Refresh")));
     }
 
+    // A mount elsewhere on the system can start a scan while the user is typing a label.
+    void keepsTheSettingsEditableDuringABackgroundScan()
+    {
+        ExampleService service;
+        service.watchesDevices = true;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        window.show();
+        auto *label = find<QLineEdit>(window, "volumeLabel");
+        auto *restore = find<QPushButton>(window, "restoreUsb");
+        label->setText(QStringLiteral("Back"));
+        QVERIFY(restore->isEnabled());
+
+        service.holdScan = true;
+        const auto release = qScopeGuard([&service]() { service.releaseHeldScan = true; });
+        service.deviceChanged();
+        QTRY_VERIFY_WITH_TIMEOUT(window.isScanning(), 5000);
+        QVERIFY(label->isEnabled());
+        QVERIFY(find<QComboBox>(window, "fileSystem")->isEnabled());
+        QVERIFY(!restore->isEnabled());
+        QTest::keyClicks(label, QStringLiteral("ups"));
+        QCOMPARE(label->text(), QStringLiteral("Backups"));
+
+        service.releaseHeldScan = true;
+        QVERIFY(waitForScan(window));
+        QVERIFY(restore->isEnabled());
+        QCOMPARE(label->text(), QStringLiteral("Backups"));
+    }
+
+    // A failed scan lists nothing; that must not read as the selected drive being unplugged.
+    void holdsTheSelectionThroughAFailedScan()
+    {
+        ExampleService service;
+        service.watchesDevices = true;
+        DiskInfo second = exampleDisk();
+        second.deviceId = QStringLiteral("/dev/second");
+        second.name = QStringLiteral("Second Flash Drive");
+        service.extraDisks = {second};
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        auto *list = find<QListWidget>(window, "diskList");
+        list->setCurrentRow(1);
+
+        service.scanError = RestoreMessage(QStringLiteral("Example scan failure"));
+        service.deviceChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 2, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(list->count(), 0);
+        QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+        QVERIFY(!window.findChild<QTextEdit *>()->toPlainText().contains(QStringLiteral("no longer attached")));
+
+        service.scanError = RestoreMessage();
+        service.deviceChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 3, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(list->currentRow(), 1);
+        QVERIFY(textOf<QLabel>(window, "detailTitle").contains(QStringLiteral("Second Flash Drive")));
+    }
+
     void keepsTheSelectedDiskWhenAnotherIsPluggedIn()
     {
         ExampleService service;

@@ -101,7 +101,10 @@ their flash holds. It runs before the final partition is created.
 - Cancelling is disabled before destructive work begins. That is the
   capacity check on Linux and partition deletion on Windows.
 - A missing block or a block found at another offset stops the restore. The
-  message gives a capacity estimate when the samples support one. The drive's
+  message gives a capacity estimate when the samples support one. A write or
+  read that fails after earlier ones succeeded also stops it, and the message
+  says where the drive stopped working; a failure on the first write, or of the
+  flush, is reported as the device error it is. The drive's
   earlier contents are no longer intact, which the acknowledgement already covered.
 - The sample at the end can expose writes that a drive discards past its real
   capacity. The power-of-two grid helps expose address wrapping when the wrap

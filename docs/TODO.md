@@ -27,6 +27,13 @@
 
 ## Recently completed
 
+- 2026-12-02: Release review. Background scans no longer disable the label
+  field and options mid-edit; only Restore waits. A failed scan keeps the
+  selection for the next good scan instead of logging the drive as removed.
+  A probe write or read that fails after earlier I/O succeeded is explained as
+  a likely counterfeit with where it stopped (`capacityProbeIoRefusal`), and
+  the device-mapper test now covers a drive that errors past 32 MiB too.
+
 - 2026-12-02: Documented preview eligibility, Windows checksum availability
   and capacity-check limits. The release workflow installs `dmsetup` for the
   wrapping-drive test. Preview publishing and cleanup handle leftover tags

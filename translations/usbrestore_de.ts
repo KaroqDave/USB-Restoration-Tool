@@ -1118,6 +1118,10 @@ Meldung des Hilfsprogramms: %1</translation>
         <source>%1 reports %2, but the samples suggest only about %3 is usable. The drive may be counterfeit or failing. The restore stopped during the capacity check, and the drive&apos;s earlier contents are no longer intact. Return or replace the drive.</source>
         <translation>%1 meldet %2, aber die Stichproben deuten darauf hin, dass nur etwa %3 nutzbar sind. Das Laufwerk ist möglicherweise gefälscht oder defekt. Die Wiederherstellung wurde während der Kapazitätsprüfung beendet. Der bisherige Inhalt des Laufwerks ist nicht mehr vollständig. Geben Sie das Laufwerk zurück oder ersetzen Sie es.</translation>
     </message>
+    <message>
+        <source>%1 reports %2, but stopped working at about %3 during the capacity check. Counterfeit drives often fail like this past their real size; the drive may also be failing. The restore stopped during the capacity check, and the drive&apos;s earlier contents are no longer intact. Return or replace the drive. Details: %4</source>
+        <translation>%1 meldet %2, hat aber während der Kapazitätsprüfung bei etwa %3 versagt. Gefälschte Laufwerke versagen oft so jenseits ihrer tatsächlichen Größe; das Laufwerk kann auch defekt sein. Die Wiederherstellung wurde während der Kapazitätsprüfung beendet; der bisherige Inhalt des Laufwerks ist nicht mehr vollständig. Geben Sie das Laufwerk zurück oder ersetzen Sie es. Details: %4</translation>
+    </message>
 </context>
 <context>
     <name>usbrestore::Disk</name>

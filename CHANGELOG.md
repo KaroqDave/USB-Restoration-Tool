@@ -23,8 +23,10 @@ label. The helper protocol is version 6, so the app and helper upgrade together.
   chosen filesystem before anything is written.
 - Every restore checks that the drive holds what it reports before creating
   the final partition. It writes and reads back under 35 MiB of tagged blocks
-  across the drive. A readback mismatch stops the restore. The message gives
-  a capacity estimate when the samples support one. On Windows, the check
+  across the drive. A readback mismatch, or a write or read that fails after
+  earlier ones succeeded, stops the restore. The message gives a capacity
+  estimate when the samples support one, or says where the drive stopped
+  working. On Windows, the check
   follows removal of the old partitions. The GUI and Linux helper (protocol
   version 6) must be upgraded together.
 - The Windows release zip has a `.zip.sha256` checksum beside it, like the

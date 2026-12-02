@@ -152,8 +152,9 @@ saved, and Auto uses German or English when that is the system language.
 
 **New in 2.0:** every restore checks the drive's reported capacity before
 creating the final partition. It writes and reads back under 35 MiB spread
-across the drive. A readback mismatch stops the restore, and the message gives
-a capacity estimate when the samples support one. Use a full write-and-verify
+across the drive. A readback mismatch, or a drive that stops working part way
+through, stops the restore; the message gives a capacity estimate when the
+samples support one. Use a full write-and-verify
 test to check the entire drive.
 
 **Cancel** stops the restore before destructive work begins. Existing volumes may
@@ -178,7 +179,8 @@ application data when that directory is not writable.
 - **Check for counterfeit drives.** The app writes and reads back under
   35 MiB spread across the drive before creating the final partition. On
   Windows, the check follows removal of the old partitions. A readback
-  mismatch stops the restore. The app estimates usable capacity when the
+  mismatch, or a drive that stops working part way through, stops the
+  restore. The app estimates usable capacity when the
   samples support it.
 - **The drive list keeps itself up to date.** Plugging in or removing a USB
   drive rescans on its own, and on Linux so does mounting or unmounting one.

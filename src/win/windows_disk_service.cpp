@@ -302,7 +302,11 @@ bool WindowsDiskService::restore(
 
     beginStep(RestoreStep::ProbeCapacity);
     CapacityVerdict verdict;
-    const bool probed = rawDisk.probeCapacity(disk.size, disk.sectorSize, &verdict, &reporter, error, displayError);
+    CapacityProbeFailure probeFailure;
+    QString ioError;
+    QString ioDisplayError;
+    const bool probed = rawDisk.probeCapacity(
+        disk.size, disk.sectorSize, &verdict, &probeFailure, &reporter, &ioError, &ioDisplayError);
     if (rawDisk.notReadyRetries() > 0) {
         reporter.detail(QStringLiteral(
                             "Retried the first capacity check write to disk %1 %2 time(s) after Windows refused "
@@ -310,11 +314,20 @@ bool WindowsDiskService::restore(
                             .arg(disk.number)
                             .arg(rawDisk.notReadyRetries()));
     }
+    const QString name = disk.displayId.isEmpty() ? disk.deviceId : disk.displayId;
     if (!probed) {
+        reporter.detail(QStringLiteral("Capacity check stopped at byte %1: %2").arg(probeFailure.offset).arg(ioError));
+        setRestoreError(
+            error,
+            displayError,
+            probeFailure.afterSuccessfulIo
+                ? RestoreMessage{
+                      capacityProbeIoRefusal(name, disk.size, probeFailure, ioError),
+                      capacityProbeIoRefusal(name, disk.size, probeFailure, ioDisplayError.isEmpty() ? ioError : ioDisplayError, TextMode::Display)}
+                : RestoreMessage{ioError, ioDisplayError.isEmpty() ? ioError : ioDisplayError});
         return false;
     }
     if (!verdict.genuine) {
-        const QString name = disk.displayId.isEmpty() ? disk.deviceId : disk.displayId;
         setRestoreError(
             error,
             displayError,
