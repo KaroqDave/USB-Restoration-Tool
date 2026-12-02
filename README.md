@@ -23,8 +23,8 @@ Built with Qt 6 for Windows and Linux. Tested across multiple devices and system
 > [!TIP]
 > **New in 2.0**
 >
-> - **Counterfeit-drive check.** Every restore first checks that the drive really
->   holds what it reports, and refuses a fake with an estimate of its real size.
+> - **Counterfeit-drive check.** The restore stops if sampled writes fail to
+>   read back. The app estimates usable capacity when the samples support it.
 > - **Automatic drive detection.** The list updates by itself when a USB drive is
 >   plugged in or removed.
 > - **Your own volume label.** Name the new volume instead of always `USB`.
@@ -174,10 +174,11 @@ application data when that directory is not writable.
 
 ## What's New in 2.0.0
 
-- **Counterfeit drives are caught.** Every restore first writes and reads back
-  under 35 MiB spread across the drive. A drive that loses data past its real
-  size, or wraps it onto earlier addresses, is refused before it is
-  partitioned, with an estimate of what it really holds.
+- **Check for counterfeit drives.** The app writes and reads back under
+  35 MiB spread across the drive before creating the final partition. On
+  Windows, the check follows removal of the old partitions. A readback
+  mismatch stops the restore. The app estimates usable capacity when the
+  samples support it.
 - **The drive list keeps itself up to date.** Plugging in or removing a USB
   drive rescans on its own, and on Linux so does mounting or unmounting one.
   The selected drive stays selected; if it is unplugged, nothing is selected
