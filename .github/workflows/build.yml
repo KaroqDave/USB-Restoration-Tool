@@ -328,14 +328,14 @@ jobs:
               exit 0
             fi
             source="pull request #$PR_NUMBER at $target, merged into main for the build"
-            lifetime="It is replaced on every push to the pull request and deleted when the pull request closes."
+            lifetime="A successful build of the current pull request commit replaces this preview. It is deleted when the pull request closes."
           else
             tag="nightly"
             title="Nightly build"
             target="$GITHUB_SHA"
             current="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
             source="main at $target"
-            lifetime="It is replaced on every push to main."
+            lifetime="A successful build of the current main commit replaces this preview."
           fi
           # A slower run of an older commit must not replace a newer preview.
           if [ "$current" != "$target" ]; then
