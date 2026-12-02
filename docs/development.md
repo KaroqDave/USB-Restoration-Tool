@@ -100,9 +100,9 @@ cmake --build --preset linux --target usb-partition-dump
 ./scripts/verify-partition-tables.sh build-linux
 ```
 
-Install `gdisk` for `sgdisk` and `fdisk` for the MBR checks. On Debian and Ubuntu,
-install the separate `fdisk` package. The script uses disposable sparse files.
-Add a verification case for any new partition layout.
+Install `gdisk` for `sgdisk`. On Debian and Ubuntu, install the separate
+`fdisk` package. The script uses disposable sparse files. Add a verification
+case for any new partition layout.
 
 `usb-core-fuzz` feeds arbitrary bytes to the helper's argument parser, the
 protocol line parser and the partition-table builder, and checks the properties
