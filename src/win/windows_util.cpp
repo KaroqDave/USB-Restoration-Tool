@@ -138,14 +138,20 @@ QString firstAvailableDriveLetter(quint32 logicalDrivesMask)
 
 namespace {
 
-QVector<quint32> volumeDiskNumbers(HANDLE volumeHandle)
+QVector<quint32> volumeDiskNumbers(HANDLE volumeHandle, DWORD *error = nullptr)
 {
-    QVector<quint32> numbers;
+    const auto fail = [error](DWORD code) -> QVector<quint32> {
+        if (error) {
+            *error = code == ERROR_SUCCESS ? ERROR_GEN_FAILURE : code;
+        }
+        return {};
+    };
     if (volumeHandle == INVALID_HANDLE_VALUE) {
-        return numbers;
+        return fail(ERROR_INVALID_HANDLE);
     }
 
     QByteArray buffer(static_cast<int>(sizeof(VOLUME_DISK_EXTENTS)), '\0');
+    DWORD code = ERROR_SUCCESS;
     for (int attempt = 0; attempt < 5; ++attempt) {
         DWORD returned = 0;
         const BOOL ok = DeviceIoControl(
@@ -158,23 +164,36 @@ QVector<quint32> volumeDiskNumbers(HANDLE volumeHandle)
             &returned,
             nullptr);
         if (ok) {
+            if (returned < offsetof(VOLUME_DISK_EXTENTS, Extents) || returned > static_cast<DWORD>(buffer.size())) {
+                return fail(ERROR_INVALID_DATA);
+            }
             const auto *extents = reinterpret_cast<const VOLUME_DISK_EXTENTS *>(buffer.constData());
             const std::uint32_t count = boundedEntryCount(
                 extents->NumberOfDiskExtents, returned, offsetof(VOLUME_DISK_EXTENTS, Extents), sizeof(DISK_EXTENT));
+            if (count != extents->NumberOfDiskExtents) {
+                return fail(ERROR_INVALID_DATA);
+            }
+            if (count == 0) {
+                return fail(ERROR_NOT_READY);
+            }
+            QVector<quint32> numbers;
             for (std::uint32_t i = 0; i < count; ++i) {
                 numbers.append(extents->Extents[i].DiskNumber);
+            }
+            if (error) {
+                *error = ERROR_SUCCESS;
             }
             return numbers;
         }
 
-        const DWORD code = GetLastError();
+        code = GetLastError();
         if (code != ERROR_MORE_DATA && code != ERROR_INSUFFICIENT_BUFFER) {
-            return numbers;
+            break;
         }
         buffer.resize(buffer.size() + static_cast<int>(sizeof(DISK_EXTENT)) * 16);
     }
 
-    return numbers;
+    return fail(code);
 }
 
 } // namespace
@@ -196,22 +215,25 @@ bool volumeHasDiskExtent(HANDLE volumeHandle, quint32 diskNumber)
     return volumeDiskNumbers(volumeHandle).contains(diskNumber);
 }
 
-bool volumePathIsOnDisk(const QString &path, quint32 diskNumber, DWORD *openError)
+VolumeOwnershipResult queryVolumeOwnership(const QString &path, quint32 diskNumber)
 {
     const HANDLE handle = openVolumePath(path, 0);
     if (handle == INVALID_HANDLE_VALUE) {
-        if (openError) {
-            const DWORD code = GetLastError();
-            *openError = code == ERROR_SUCCESS ? ERROR_OPEN_FAILED : code;
-        }
-        return false;
+        const DWORD code = GetLastError();
+        return {VolumeOwnership::QueryFailed, code == ERROR_SUCCESS ? ERROR_OPEN_FAILED : code};
     }
-    if (openError) {
-        *openError = ERROR_SUCCESS;
-    }
-    const bool belongs = volumeHasDiskExtent(handle, diskNumber);
+    DWORD code = ERROR_SUCCESS;
+    const auto numbers = volumeDiskNumbers(handle, &code);
     CloseHandle(handle);
-    return belongs;
+    if (code != ERROR_SUCCESS) {
+        return {VolumeOwnership::QueryFailed, code};
+    }
+    return {numbers.contains(diskNumber) ? VolumeOwnership::Matches : VolumeOwnership::OtherDisk};
+}
+
+bool volumePathIsOnDisk(const QString &path, quint32 diskNumber)
+{
+    return queryVolumeOwnership(path, diskNumber).ownership == VolumeOwnership::Matches;
 }
 
 QHash<quint32, QStringList> driveLettersByDisk()

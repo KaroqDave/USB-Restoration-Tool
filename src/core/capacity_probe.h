@@ -33,8 +33,7 @@ QByteArray capacityProbeBlock(const CapacityProbe &probe, std::uint64_t offset, 
 
 struct CapacityVerdict {
     bool genuine = true;
-    // When not genuine: the most the drive appears to store, from the lowest lost block and the
-    // common divisor of the distances at which blocks turned up under another offset.
+    // Estimated from address wrapping or a run of lost blocks at the end. Zero when unknown.
     std::uint64_t usableBytes = 0;
     int lostBlocks = 0;
     int misplacedBlocks = 0;
@@ -45,12 +44,15 @@ class CapacityProbeJudge {
   public:
     CapacityProbeJudge(const CapacityProbe &probe, std::uint64_t nonce);
     void check(std::uint64_t offset, const QByteArray &readBack);
-    CapacityVerdict verdict() const { return m_verdict; }
+    CapacityVerdict verdict() const;
 
   private:
     CapacityProbe m_probe;
     std::uint64_t m_nonce = 0;
     std::uint64_t m_wrapDistance = 0;
+    std::uint64_t m_firstLostOffset = 0;
+    std::uint64_t m_lastIntactOffset = 0;
+    bool m_hasIntactBlock = false;
     CapacityVerdict m_verdict;
 };
 

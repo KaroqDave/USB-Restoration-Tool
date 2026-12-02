@@ -26,6 +26,15 @@ jobs:
         run: |
           set -euo pipefail
           state="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq .state)"
-          if [ "$state" = closed ]; then
-            gh release delete "preview-pr-$PR_NUMBER" --cleanup-tag --yes || echo "No preview to delete."
+          if [ "$state" != closed ]; then
+            exit 0
+          fi
+          tag="preview-pr-$PR_NUMBER"
+          if response="$(gh api "repos/$GH_REPO/releases/tags/$tag" --silent 2>&1)"; then
+            gh release delete "$tag" --cleanup-tag --yes
+          elif [[ "$response" == *"(HTTP 404)" || "$response" == *"(HTTP 404)"$'\n'* ]]; then
+            echo "No preview to delete."
+          else
+            printf '%s\n' "$response" >&2
+            exit 1
           fi

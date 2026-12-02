@@ -1300,6 +1300,35 @@ class CoreTests : public QObject {
         QVERIFY2(refusal.contains(QStringLiteral("counterfeit")), qPrintable(refusal));
     }
 
+    void refusesAnIsolatedCorruptSampleWithoutEstimatingCapacity_data()
+    {
+        QTest::addColumn<bool>("atEnd");
+        QTest::newRow("middle") << false;
+        QTest::newRow("end") << true;
+    }
+
+    void refusesAnIsolatedCorruptSampleWithoutEstimatingCapacity()
+    {
+        QFETCH(bool, atEnd);
+        constexpr std::uint64_t size = 8 * 1024 * 1024;
+        const CapacityProbe probe = planCapacityProbe(size, 512);
+        const auto corruptOffset = atEnd ? probe.offsets.last() : probe.offsets.at(probe.offsets.size() / 2);
+        CapacityProbeJudge judge(probe, 123);
+        for (const auto offset : probe.offsets) {
+            QByteArray block = capacityProbeBlock(probe, offset, 123);
+            if (offset == corruptOffset) {
+                block[32] = static_cast<char>(block.at(32) ^ 1);
+            }
+            judge.check(offset, block);
+        }
+        const CapacityVerdict verdict = judge.verdict();
+        QVERIFY(!verdict.genuine);
+        QCOMPARE(verdict.lostBlocks, 1);
+        QCOMPARE(verdict.usableBytes, 0ull);
+        QVERIFY(capacityProbeRefusal(QStringLiteral("/dev/sdx"), size, verdict)
+                    .contains(QStringLiteral("does not read back")));
+    }
+
     // Even the first block failing has to produce a refusal that names no capacity.
     void refusesADriveThatKeepsNothing()
     {

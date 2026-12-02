@@ -652,6 +652,7 @@ class GuiTests : public QObject {
         service.extraDisks = {other};
         MainWindow window(service, Theme::Light);
         QVERIFY(waitForScan(window));
+        window.show();
         auto *list = find<QListWidget>(window, "diskList");
         QCOMPARE(list->currentRow(), 0);
 
@@ -668,6 +669,18 @@ class GuiTests : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 3, 5000);
         QVERIFY(waitForScan(window));
         QCOMPARE(list->currentRow(), -1);
+        QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+
+        find<QPushButton>(window, "refreshDisks")->setFocus();
+        list->setFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(list->hasFocus());
+        QCOMPARE(list->currentRow(), 0);
+        QVERIFY(list->selectedItems().isEmpty());
+        QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+
+        QEvent languageChange(QEvent::LanguageChange);
+        QCoreApplication::sendEvent(&window, &languageChange);
+        QVERIFY(list->selectedItems().isEmpty());
         QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
 
         list->setCurrentRow(1);

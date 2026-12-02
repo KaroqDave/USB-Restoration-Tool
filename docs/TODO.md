@@ -27,6 +27,11 @@
 
 ## Recently completed
 
+- 2026-12-02: Follow-up review fixes. Windows verifies labels by volume GUID
+  and preserves confirmed ownership mismatches. Keyboard focus leaves the
+  disk selection empty. Capacity estimates require evidence of a cutoff or
+  wrapping. Preview cleanup surfaces GitHub deletion errors.
+
 - 2026-12-02: Review fixes for 2.0.0. Windows retries the first raw probe write
   while the old volume is leaving. Linux requires cache invalidation before
   reading back the probe. Rescans keep a cleared selection empty after drive
@@ -43,17 +48,17 @@
 
 - 2026-12-01: Counterfeit-drive check. `core/capacity_probe.*` plans tagged
   64 KiB blocks on a power-of-two grid plus every smaller power of two and the
-  last block, and judges the read-back (lost blocks bound the size; blocks under
-  another offset give the wrap size by their common divisor). It runs as
-  `RestoreStep::ProbeCapacity`, the first destructive step: Linux through the
-  exclusive descriptor, reading after `fsync` and `BLKFLSBUF`; Windows through
-  `ReOpenFile` with `FILE_FLAG_NO_BUFFERING`. Protocol version 6.
+  last block, and judges the read-back. It runs as `RestoreStep::ProbeCapacity`
+  on Linux before partitioning and on Windows after removing the old partitions.
+  Linux reads from the exclusive descriptor after `fsync` and `BLKFLSBUF`.
+  Windows tries to reopen the handle with `FILE_FLAG_NO_BUFFERING`. Protocol
+  version 6.
 - 2026-12-01: Audited the Windows steps after partitioning. Waiting for the new
   volume already polled for 60 s. Two single checks could race: assigning a
   drive letter (Windows automount may take the same letter first) and the
   ownership check after `refreshDisk`. `assignDriveLetter()` and
-  `waitForVolumeOwnership()` now retry for 10 s; the second retries only an
-  open failure, never a volume on another disk. `test_wmi.cpp` stages both
+  `waitForVolumeOwnership()` retry for 10 s. The second retries transient
+  open and extent-query failures. `test_wmi.cpp` stages both
   races.
 
 - 2026-12-01: The volume label is a field in the main window. The rules moved

@@ -308,7 +308,7 @@ QWidget *MainWindow::buildDiskSection()
     m_diskList->setObjectName(QStringLiteral("diskList"));
     m_diskList->setMinimumHeight(156);
     m_diskList->setSelectionMode(QAbstractItemView::SingleSelection);
-    connect(m_diskList, &QListWidget::currentRowChanged, this, &MainWindow::onSelectionChanged);
+    connect(m_diskList, &QListWidget::itemSelectionChanged, this, &MainWindow::onSelectionChanged);
 
     m_diskCount = footnoteLabel();
     m_diskCount->setObjectName(QStringLiteral("diskCount"));
@@ -642,9 +642,16 @@ void MainWindow::onSelectionChanged()
     updateRestoreState();
 }
 
+int MainWindow::selectedDiskRow() const
+{
+    // Qt can give a row keyboard focus without selecting it.
+    const auto selectedItems = m_diskList->selectedItems();
+    return selectedItems.isEmpty() ? -1 : m_diskList->row(selectedItems.first());
+}
+
 const DiskInfo *MainWindow::selectedDisk() const
 {
-    const int row = m_diskList->currentRow();
+    const int row = selectedDiskRow();
     if (row < 0 || row >= m_disks.size()) {
         return nullptr;
     }
@@ -1043,7 +1050,7 @@ void MainWindow::retranslateUi()
     // Rebuilding the list clears the selection, which is not a change to act on.
     {
         const QSignalBlocker blocker(*m_diskList);
-        const int row = m_diskList->currentRow();
+        const int row = selectedDiskRow();
         renderDisks();
         if (row >= 0 && row < m_diskList->count()) {
             m_diskList->setCurrentRow(row);

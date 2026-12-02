@@ -96,6 +96,7 @@ class MainWindow : public QMainWindow {
     PartitionStyle selectedPartitionStyle() const;
     FileSystemType selectedFileSystem() const;
     QString selectedVolumeLabel() const;
+    int selectedDiskRow() const;
     const DiskInfo *selectedDisk() const;
     bool waitForRestoreThread(int timeoutMs = 30000);
 

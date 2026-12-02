@@ -24,9 +24,16 @@ HANDLE openVolumePath(const QString &path, DWORD access);
 // rather than inferred from any name.
 bool volumeHasDiskExtent(HANDLE volumeHandle, quint32 diskNumber);
 
-// Opens the path query-only, asks volumeHasDiskExtent() and closes it. When the open fails,
-// *openError holds why; otherwise it is ERROR_SUCCESS.
-bool volumePathIsOnDisk(const QString &path, quint32 diskNumber, DWORD *openError = nullptr);
+enum class VolumeOwnership { Matches, OtherDisk, QueryFailed };
+
+struct VolumeOwnershipResult {
+    VolumeOwnership ownership;
+    DWORD errorCode = ERROR_SUCCESS;
+};
+
+// Opens the path query-only and checks its extents. A failed query establishes no ownership.
+VolumeOwnershipResult queryVolumeOwnership(const QString &path, quint32 diskNumber);
+bool volumePathIsOnDisk(const QString &path, quint32 diskNumber);
 
 // Every present drive letter ("E:"), keyed by each disk its volume has an extent on,
 // from one query-only open per letter.

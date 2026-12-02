@@ -149,13 +149,11 @@ sudo ./squashfs-root/AppRun
 The header cycles **Language: Auto**, **English**, and **German**; the choice is
 saved, and Auto uses German or English when that is the system language.
 
-**New in 2.0:** every restore starts by checking that the drive really holds
-what it reports.
-It writes and reads back under 35 MiB spread across the drive, which takes
-seconds. A counterfeit drive, one that loses data written past its real size,
-stops the restore with a message saying roughly how much it really holds. The
-check samples the drive; only a full write-and-verify tool can rule out every
-fake.
+**New in 2.0:** every restore checks the drive's reported capacity before
+creating the final partition. It writes and reads back under 35 MiB spread
+across the drive. A readback mismatch stops the restore, and the message gives
+a capacity estimate when the samples support one. Only a full write-and-verify
+tool can rule out every fake.
 
 **Cancel** stops the restore before destructive work begins. Existing volumes may
 need remounting or drive-letter reassignment. Once destructive work starts, leave

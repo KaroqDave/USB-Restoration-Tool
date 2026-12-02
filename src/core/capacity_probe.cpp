@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <limits>
 #include <numeric>
 
 namespace usbrestore {
@@ -97,12 +96,13 @@ QByteArray capacityProbeBlock(const CapacityProbe &probe, std::uint64_t offset, 
 
 CapacityProbeJudge::CapacityProbeJudge(const CapacityProbe &probe, std::uint64_t nonce) : m_probe(probe), m_nonce(nonce)
 {
-    m_verdict.usableBytes = std::numeric_limits<std::uint64_t>::max();
 }
 
 void CapacityProbeJudge::check(std::uint64_t offset, const QByteArray &readBack)
 {
     if (readBack == capacityProbeBlock(m_probe, offset, m_nonce)) {
+        m_hasIntactBlock = true;
+        m_lastIntactOffset = qMax(m_lastIntactOffset, offset);
         return;
     }
     m_verdict.genuine = false;
@@ -116,12 +116,23 @@ void CapacityProbeJudge::check(std::uint64_t offset, const QByteArray &readBack)
             ++m_verdict.misplacedBlocks;
             // The wrap size divides every such distance; their common divisor is the best estimate.
             m_wrapDistance = std::gcd(m_wrapDistance, taggedOffset - offset);
-            m_verdict.usableBytes = qMin(m_verdict.usableBytes, m_wrapDistance);
             return;
         }
     }
+    m_firstLostOffset = m_verdict.lostBlocks == 0 ? offset : qMin(m_firstLostOffset, offset);
     ++m_verdict.lostBlocks;
-    m_verdict.usableBytes = qMin(m_verdict.usableBytes, offset);
+}
+
+CapacityVerdict CapacityProbeJudge::verdict() const
+{
+    CapacityVerdict result = m_verdict;
+    if (m_wrapDistance > 0) {
+        result.usableBytes = m_wrapDistance;
+    } else if (result.lostBlocks >= 2 && m_hasIntactBlock && m_lastIntactOffset < m_firstLostOffset) {
+        // A single bad block or intact data higher up does not establish a capacity cutoff.
+        result.usableBytes = m_firstLostOffset;
+    }
+    return result;
 }
 
 bool runCapacityProbe(
@@ -154,9 +165,6 @@ bool runCapacityProbe(
     }
     if (verdict) {
         *verdict = judge.verdict();
-        if (verdict->genuine) {
-            verdict->usableBytes = 0;
-        }
     }
     return true;
 }
@@ -169,17 +177,17 @@ capacityProbeRefusal(const QString &disk, std::uint64_t reportedBytes, const Cap
                    QT_TRANSLATE_NOOP(
                        "usbrestore::Core",
                        "%1 reports %2, but data written to it does not read back. The drive is counterfeit or "
-                       "failing. The restore stopped before partitioning, and the drive's earlier contents are no "
-                       "longer intact. Return or replace the drive."),
+                       "failing. The restore stopped during the capacity check, and the drive's earlier contents "
+                       "are no longer intact. Return or replace the drive."),
                    mode)
             .arg(disk, formatByteSize(reportedBytes, mode));
     }
     return coreText(
                QT_TRANSLATE_NOOP(
                    "usbrestore::Core",
-                   "%1 reports %2, but only about %3 of it can hold data; anything written past that is lost. "
-                   "The drive is most likely counterfeit. The restore stopped before partitioning, and the "
-                   "drive's earlier contents are no longer intact. Return or replace the drive."),
+                   "%1 reports %2, but the samples suggest only about %3 is usable. The drive may be counterfeit "
+                   "or failing. The restore stopped during the capacity check, and the drive's earlier contents "
+                   "are no longer intact. Return or replace the drive."),
                mode)
         .arg(disk, formatByteSize(reportedBytes, mode), formatByteSize(verdict.usableBytes, mode));
 }

@@ -315,14 +315,19 @@ class WmiTests : public QObject {
     void waitsForAVolumeARefreshTookAway()
     {
         int attempts = 0;
-        const bool found = waitForVolumeOwnership(
-            [&attempts](DWORD *openError) {
+        const auto result = waitForVolumeOwnership(
+            [&attempts]() -> VolumeOwnershipResult {
                 ++attempts;
-                *openError = attempts < 3 ? ERROR_FILE_NOT_FOUND : ERROR_SUCCESS;
-                return attempts >= 3;
+                if (attempts == 1) {
+                    return {VolumeOwnership::QueryFailed, ERROR_FILE_NOT_FOUND};
+                }
+                if (attempts == 2) {
+                    return {VolumeOwnership::QueryFailed, ERROR_NOT_READY};
+                }
+                return {VolumeOwnership::Matches};
             },
             5000);
-        QVERIFY(found);
+        QCOMPARE(result.ownership, VolumeOwnership::Matches);
         QCOMPARE(attempts, 3);
     }
 
@@ -332,14 +337,12 @@ class WmiTests : public QObject {
         int attempts = 0;
         QElapsedTimer timer;
         timer.start();
-        const bool found = waitForVolumeOwnership(
-            [&attempts](DWORD *openError) {
-                ++attempts;
-                *openError = ERROR_SUCCESS;
-                return false;
+        const auto result = waitForVolumeOwnership(
+            [&attempts]() -> VolumeOwnershipResult {
+                return {++attempts == 1 ? VolumeOwnership::OtherDisk : VolumeOwnership::Matches};
             },
             10000);
-        QVERIFY(!found);
+        QCOMPARE(result.ownership, VolumeOwnership::OtherDisk);
         QCOMPARE(attempts, 1);
         QVERIFY(timer.elapsed() < 5000);
     }
@@ -347,15 +350,69 @@ class WmiTests : public QObject {
     void givesUpOnAVolumeThatNeverReopens()
     {
         int attempts = 0;
-        const bool found = waitForVolumeOwnership(
-            [&attempts](DWORD *openError) {
+        const auto result = waitForVolumeOwnership(
+            [&attempts]() -> VolumeOwnershipResult {
                 ++attempts;
-                *openError = ERROR_FILE_NOT_FOUND;
-                return false;
+                return {VolumeOwnership::QueryFailed, ERROR_FILE_NOT_FOUND};
             },
             600);
-        QVERIFY(!found);
+        QCOMPARE(result.ownership, VolumeOwnership::QueryFailed);
+        QCOMPARE(result.errorCode, DWORD(ERROR_FILE_NOT_FOUND));
         QVERIFY(attempts >= 2);
+    }
+
+    void doesNotRetryAPermanentVolumeQueryFailure()
+    {
+        int attempts = 0;
+        const auto result = waitForVolumeOwnership(
+            [&attempts]() -> VolumeOwnershipResult {
+                ++attempts;
+                return {VolumeOwnership::QueryFailed, ERROR_ACCESS_DENIED};
+            },
+            10000);
+        QCOMPARE(result.ownership, VolumeOwnership::QueryFailed);
+        QCOMPARE(result.errorCode, DWORD(ERROR_ACCESS_DENIED));
+        QCOMPARE(attempts, 1);
+    }
+
+    void labelsOnlyTheVerifiedVolumeAndRejectsAReassignedLetter()
+    {
+        const QString volume = QStringLiteral("\\\\?\\Volume{verified}\\");
+        const QString root = QStringLiteral("E:\\");
+        const QString label = QStringLiteral("Backups");
+        QString readPath;
+        QString writtenPath;
+        QString checkedRoot;
+        QString currentLabel = QStringLiteral("USB");
+        QString mountedVolume = volume;
+        FormattedVolumeCalls calls;
+        calls.readInformation = [&](const QString &path, QString *fileSystem, QString *storedLabel) {
+            readPath = path;
+            *fileSystem = QStringLiteral("NTFS");
+            *storedLabel = currentLabel;
+            return true;
+        };
+        calls.writeLabel = [&](const QString &path, const QString &newLabel) {
+            writtenPath = path;
+            currentLabel = newLabel;
+            mountedVolume = QStringLiteral("\\\\?\\Volume{different}\\");
+            return true;
+        };
+        calls.volumeAtDriveRoot = [&](const QString &driveRoot) {
+            checkedRoot = driveRoot;
+            return mountedVolume;
+        };
+
+        QVERIFY(!verifyFormattedVolume(calls, volume, root, QStringLiteral("NTFS"), label));
+        QCOMPARE(readPath, volume);
+        QCOMPARE(writtenPath, volume);
+        QCOMPARE(currentLabel, label);
+        QCOMPARE(checkedRoot, root);
+
+        mountedVolume = volume.toUpper();
+        writtenPath.clear();
+        QVERIFY(verifyFormattedVolume(calls, volume, root, QStringLiteral("NTFS"), label));
+        QVERIFY(writtenPath.isEmpty());
     }
 
     void explainsDeviceFailuresInPlainLanguage()

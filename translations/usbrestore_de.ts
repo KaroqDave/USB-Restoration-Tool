@@ -540,8 +540,8 @@ Ziehen Sie das Laufwerk ab, stecken Sie es wieder ein und starten Sie die Wieder
         <translation>Das wiederhergestellte Volume konnte nicht unter %1 eingebunden werden</translation>
     </message>
     <message>
-        <source>Could not reopen the restored volume</source>
-        <translation>Das wiederhergestellte Volume konnte nicht erneut geöffnet werden</translation>
+        <source>Could not verify which disk holds the restored volume</source>
+        <translation>Es konnte nicht geprüft werden, auf welchem Datenträger sich das wiederhergestellte Volume befindet</translation>
     </message>
     <message>
         <source>The restored volume no longer belongs to disk %1.</source>
@@ -1111,12 +1111,12 @@ Meldung des Hilfsprogramms: %1</translation>
         <translation>Verwenden Sie nur die Buchstaben A bis Z, Ziffern, Leerzeichen, Bindestriche und Unterstriche. Der Name darf nicht mit einem Bindestrich beginnen und nicht mit einem Leerzeichen beginnen oder enden.</translation>
     </message>
     <message>
-        <source>%1 reports %2, but data written to it does not read back. The drive is counterfeit or failing. The restore stopped before partitioning, and the drive&apos;s earlier contents are no longer intact. Return or replace the drive.</source>
-        <translation>%1 meldet %2, aber geschriebene Daten lassen sich nicht zurücklesen. Das Laufwerk ist gefälscht oder defekt. Die Wiederherstellung wurde vor dem Partitionieren beendet; der bisherige Inhalt des Laufwerks ist nicht mehr vollständig. Geben Sie das Laufwerk zurück oder ersetzen Sie es.</translation>
+        <source>%1 reports %2, but data written to it does not read back. The drive is counterfeit or failing. The restore stopped during the capacity check, and the drive&apos;s earlier contents are no longer intact. Return or replace the drive.</source>
+        <translation>%1 meldet %2, aber geschriebene Daten lassen sich nicht zurücklesen. Das Laufwerk ist gefälscht oder defekt. Die Wiederherstellung wurde während der Kapazitätsprüfung beendet. Der bisherige Inhalt des Laufwerks ist nicht mehr vollständig. Geben Sie das Laufwerk zurück oder ersetzen Sie es.</translation>
     </message>
     <message>
-        <source>%1 reports %2, but only about %3 of it can hold data; anything written past that is lost. The drive is most likely counterfeit. The restore stopped before partitioning, and the drive&apos;s earlier contents are no longer intact. Return or replace the drive.</source>
-        <translation>%1 meldet %2, kann aber nur etwa %3 speichern; alles, was darüber hinaus geschrieben wird, geht verloren. Das Laufwerk ist sehr wahrscheinlich gefälscht. Die Wiederherstellung wurde vor dem Partitionieren beendet; der bisherige Inhalt des Laufwerks ist nicht mehr vollständig. Geben Sie das Laufwerk zurück oder ersetzen Sie es.</translation>
+        <source>%1 reports %2, but the samples suggest only about %3 is usable. The drive may be counterfeit or failing. The restore stopped during the capacity check, and the drive&apos;s earlier contents are no longer intact. Return or replace the drive.</source>
+        <translation>%1 meldet %2, aber die Stichproben deuten darauf hin, dass nur etwa %3 nutzbar sind. Das Laufwerk ist möglicherweise gefälscht oder defekt. Die Wiederherstellung wurde während der Kapazitätsprüfung beendet. Der bisherige Inhalt des Laufwerks ist nicht mehr vollständig. Geben Sie das Laufwerk zurück oder ersetzen Sie es.</translation>
     </message>
 </context>
 <context>
