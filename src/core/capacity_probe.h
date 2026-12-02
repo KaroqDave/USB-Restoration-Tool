@@ -15,9 +15,8 @@ namespace usbrestore {
 // dropped, or land on an earlier address because the controller wraps around. The probe writes
 // a block tagged with its own offset at points spread over the whole disk, then reads each back.
 //
-// It is a sample, not a surface test: a drop past the real size is always caught, and a wrap is
-// caught when the real size is a power of two or a multiple of the probe spacing, as it is for
-// the flash fakes are built from. Only a full write and verify can rule out every fake.
+// The end sample can expose dropped writes. The grid helps expose wrapping when
+// the wrap size aligns with the sampled offsets.
 struct CapacityProbe {
     std::uint64_t blockBytes = 0;
     // Ascending and non-overlapping, all within the disk; the last block ends at the disk's end.

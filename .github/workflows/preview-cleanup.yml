@@ -30,11 +30,21 @@ jobs:
             exit 0
           fi
           tag="preview-pr-$PR_NUMBER"
-          if response="$(gh api "repos/$GH_REPO/releases/tags/$tag" --silent 2>&1)"; then
-            gh release delete "$tag" --cleanup-tag --yes
-          elif [[ "$response" == *"(HTTP 404)" || "$response" == *"(HTTP 404)"$'\n'* ]]; then
-            echo "No preview to delete."
-          else
+          resource_exists() {
+            local response
+            if response="$(gh api "$1" --silent 2>&1)"; then
+              return 0
+            fi
+            if [[ "$response" == *"(HTTP 404)" || "$response" == *"(HTTP 404)"$'\n'* ]]; then
+              return 1
+            fi
             printf '%s\n' "$response" >&2
             exit 1
+          }
+
+          if resource_exists "repos/$GH_REPO/releases/tags/$tag"; then
+            gh release delete "$tag" --yes
+          fi
+          if resource_exists "repos/$GH_REPO/git/ref/tags/$tag"; then
+            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$tag" --silent
           fi

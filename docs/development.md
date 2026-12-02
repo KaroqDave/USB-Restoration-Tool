@@ -100,7 +100,8 @@ cmake --build --preset linux --target usb-partition-dump
 ./scripts/verify-partition-tables.sh build-linux
 ```
 
-This requires `gdisk` and `util-linux` and uses sparse files, not physical drives.
+Install `gdisk` for `sgdisk` and `fdisk` for the MBR checks. On Debian and Ubuntu,
+install the separate `fdisk` package. The script uses disposable sparse files.
 Add a verification case for any new partition layout.
 
 `usb-core-fuzz` feeds arbitrary bytes to the helper's argument parser, the
@@ -126,14 +127,17 @@ the Debian and sanitizer CI jobs run all four formatters with 512-byte and
 4096-byte sectors:
 
 ```bash
-sudo apt install exfatprogs dosfstools ntfs-3g e2fsprogs util-linux
+sudo apt install exfatprogs dosfstools ntfs-3g e2fsprogs util-linux dmsetup
 sudo env USBRESTORE_TEST_LOOP=1 ./build-linux/usb-linux-tests
 ```
 
-These tests require root, kernel 5.15+ and `/dev/loop-control`. They cover both
-regular-file backing and an image-backed block device held exclusively. They
-replace the backing image pathname after mapping, verify that only the original file's
-partition range changes, check filesystem recognition and confirm geometry.
+These tests require root, kernel 5.15+ and `/dev/loop-control`. The wrapping
+drive test also needs `dmsetup` and kernel device-mapper support.
+
+The tests cover regular-file backing and an image-backed block device held
+exclusively. They replace the backing image pathname after mapping, verify
+that only the original file's partition range changes, check filesystem
+recognition and confirm geometry.
 Cleanup tests exit at the cancellation checkpoint, run a formatter that fails,
 and attempt to start a missing formatter. They check that mappings detach,
 exclusive claims can be acquired again and image contents stay unchanged.
@@ -303,18 +307,18 @@ Desktop authentication prompts and restores on disposable USB media still need
 manual validation.
 
 `PROJECT_VERSION` in `CMakeLists.txt` is the version source. Before tagging
-`vX.Y.Z`, update the changelog and the README's `## What's New in X.Y.Z` section.
+`vX.Y.Z`, date the changelog entry and update the README's `## What's New in X.Y.Z` section.
 The release workflow checks the version and extracts that README section as the
 release body.
 
 ### Preview builds
 
-`build.yml` publishes the packages of every green run as a pre-release: a pull
-request from this repository as `preview-pr-N`, a push to `main` as `nightly`.
-Each is deleted and recreated on the next green run, unless a newer commit has
-already overtaken it, and `preview-cleanup.yml` deletes `preview-pr-N` when the
-pull request closes. Forks' pull requests are built but never published. For a
-pull request, the same job keeps one comment on it up to date with the link.
+`build.yml` publishes `preview-pr-N` after a successful pull-request run from
+this repository and publishes `nightly` after a successful push run on `main`.
+Manual runs and fork pull requests make their packages available as workflow
+artifacts. Publishing skips an outdated commit. `preview-cleanup.yml` deletes
+`preview-pr-N` when the pull request closes. The publish job keeps one comment
+on the pull request up to date with the download link.
 
 The workflow sets `USBRESTORE_BUILD_LABEL`, which the GUI shows beside the
 version and in About. It is display only: the helper's announced version and

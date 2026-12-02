@@ -15,9 +15,9 @@
    wrapping drive only runs where the kernel has device-mapper, as on the CI
    runners. Try a restore of a genuine stick on Windows and note how long the
    check takes.
-5. Version 2.0.0 is set and the README has its notes. Test the pull request's
-   preview build, then merge and tag `v2.0.0`; the release workflow does the
-   rest. Before tagging, set the date on the changelog's 2.0.0 heading.
+5. Test the pull request's preview build. Set the date on the changelog's
+   2.0.0 heading, merge the PR and tag the merged commit `v2.0.0`. The release
+   workflow builds and publishes the packages.
 
 - On Windows, run `./scripts/build-standalone.ps1` with `pwsh` from an unelevated
   shell. CI cannot cover this: its runners are elevated. Check that it writes
@@ -26,6 +26,11 @@
   Developer PowerShell. CI's `build-windows-preset` job covers the same steps.
 
 ## Recently completed
+
+- 2026-12-02: Documented preview eligibility, Windows checksum availability
+  and capacity-check limits. The release workflow installs `dmsetup` for the
+  wrapping-drive test. Preview publishing and cleanup handle leftover tags
+  and surface GitHub deletion errors.
 
 - 2026-12-02: Follow-up review fixes. Windows verifies labels by volume GUID
   and preserves confirmed ownership mismatches. Keyboard focus leaves the

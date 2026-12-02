@@ -61,8 +61,8 @@ animation are illustrative.
 | Build | What it is | Download |
 | --- | --- | --- |
 | **Stable** | The latest full release. Use this one. | [Latest release](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest) |
-| **Nightly** | The newest `main`, rebuilt after every change. For testing. | [Nightly build](https://github.com/KaroqDave/USB-Restoration-Tool/releases/tag/nightly) |
-| **Previews** | One per open pull request, rebuilt on every push and titled "Preview of pull request #N". For testing a change before it is merged. | [All releases and pre-releases](https://github.com/KaroqDave/USB-Restoration-Tool/releases) |
+| **Nightly** | A test build published after a successful build triggered by a push to `main`. | [Nightly build](https://github.com/KaroqDave/USB-Restoration-Tool/releases/tag/nightly) |
+| **Previews** | Test builds published after successful runs triggered by open pull requests from this repository. Each is titled "Preview of pull request #N". | [All releases and pre-releases](https://github.com/KaroqDave/USB-Restoration-Tool/releases) |
 
 Nightly and preview builds are marked **Pre-release** and show their build label
 beside the version, such as "v2.0.0 · nightly build 42". Use them only on drives
@@ -74,10 +74,11 @@ whose contents do not matter. Each ships the same files as a release, with a
 1. Download and extract `USB-Restoration-Tool-<version>.zip`.
 2. Run `usb-restoration-tool.exe` and approve the Administrator prompt.
 
-Keep the bundled DLLs and plugin folders beside the executable. Check the
-download against `USB-Restoration-Tool-<version>.zip.sha256` with
-`Get-FileHash USB-Restoration-Tool-<version>.zip`; `SHA256SUMS.txt` inside the
-archive covers each bundled file. Unsigned builds may show a SmartScreen warning.
+Keep the bundled DLLs and plugin folders beside the executable. Starting with
+2.0.0, compare the ZIP's SHA-256 hash against the accompanying `.zip.sha256`
+file. In PowerShell, run `Get-FileHash` with the path to the downloaded ZIP.
+`SHA256SUMS.txt` inside the archive covers the bundled files, including in
+1.9.5. Unsigned builds may show a SmartScreen warning.
 If runtime DLLs are missing, install the
 [Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
@@ -152,8 +153,8 @@ saved, and Auto uses German or English when that is the system language.
 **New in 2.0:** every restore checks the drive's reported capacity before
 creating the final partition. It writes and reads back under 35 MiB spread
 across the drive. A readback mismatch stops the restore, and the message gives
-a capacity estimate when the samples support one. Only a full write-and-verify
-tool can rule out every fake.
+a capacity estimate when the samples support one. Use a full write-and-verify
+test to check the entire drive.
 
 **Cancel** stops the restore before destructive work begins. Existing volumes may
 need remounting or drive-letter reassignment. Once destructive work starts, leave

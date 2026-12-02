@@ -360,7 +360,25 @@ jobs:
             echo "\`sudo dnf reinstall\`. $lifetime"
           } > notes.md
 
-          gh release delete "$tag" --cleanup-tag --yes || true
+          resource_exists() {
+            local response
+            if response="$(gh api "$1" --silent 2>&1)"; then
+              return 0
+            fi
+            if [[ "$response" == *"(HTTP 404)" || "$response" == *"(HTTP 404)"$'\n'* ]]; then
+              return 1
+            fi
+            printf '%s\n' "$response" >&2
+            exit 1
+          }
+
+          if resource_exists "repos/$GH_REPO/releases/tags/$tag"; then
+            gh release delete "$tag" --yes
+          fi
+          # An interrupted publication can leave the tag without a release.
+          if resource_exists "repos/$GH_REPO/git/ref/tags/$tag"; then
+            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$tag" --silent
+          fi
           url="$(gh release create "$tag" assets/* \
             --prerelease --latest=false --target "$target" --title "$title" --notes-file notes.md)"
           echo "Published $url"

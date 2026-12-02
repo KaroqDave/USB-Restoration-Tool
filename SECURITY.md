@@ -9,19 +9,8 @@ anything that could let code run with the privilege the tool holds.
 
 ## Supported Versions
 
-Only the current release line receives security fixes.
-
-| Version | Supported |
-| ------- | --------- |
-| 1.9.x   | Yes       |
-| 1.8.x   | No        |
-| 1.7.x   | No        |
-| 1.6.x   | No        |
-| 1.5.x   | No        |
-| 1.3.x   | No        |
-| 1.1.x   | No        |
-| 1.0.x   | No        |
-| 0.1.x   | No        |
+Only the major.minor line of the latest stable release receives security fixes.
+[Latest stable release](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest)
 
 ## Safety Model
 
@@ -106,19 +95,18 @@ their flash holds. It runs before the final partition is created.
   check follows partition deletion, the empty GPT and the lock attempt.
 - It writes only inside the reported disk size: at most about 530 blocks of
   64 KiB, under 35 MiB in all, on a power-of-two grid, at each smaller power
-  of two, and at the very end. Each block names its own offset and a random number for this run.
-  It then flushes, reads the blocks back and compares them. Linux requires
-  successful cache invalidation before reading any block.
+  of two, and at the very end. Each block names its own offset and a random
+  number for this run. The tool then flushes, reads the blocks back and compares
+  them. Linux requires successful cache invalidation before reading any block.
 - Cancelling is disabled before destructive work begins. That is the
   capacity check on Linux and partition deletion on Windows.
 - A missing block or a block found at another offset stops the restore. The
   message gives a capacity estimate when the samples support one. The drive's
   earlier contents are no longer intact, which the acknowledgement already covered.
-- It is a sample, not a surface test. Writes lost past the real size are
-  always caught. A controller that wraps its addresses is caught when the real
-  size is a power of two or a multiple of the grid spacing, as with the flash
-  counterfeits are built from. Only a full write and verify can rule out every
-  fake.
+- The sample at the end can expose writes that a drive discards past its real
+  capacity. The power-of-two grid helps expose address wrapping when the wrap
+  size aligns with the sampled offsets. A passing result verifies the sampled
+  blocks. A full write-and-verify test checks the entire drive.
 
 ### Elevated-process hardening
 
