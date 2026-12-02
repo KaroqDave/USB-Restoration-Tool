@@ -445,7 +445,7 @@ bool probeLinuxCapacity(
     calls.write = [&](std::uint64_t offset, const QByteArray &block) {
         return device.writeAt(offset, block, error, displayError);
     };
-    calls.flush = [&]() { return device.flush(error, displayError); };
+    calls.flush = [&]() { return device.flush(error, displayError, BlockDevice::CacheInvalidation::Required); };
     calls.read = [&](std::uint64_t offset, QByteArray *block) {
         return device.readAt(offset, static_cast<qsizetype>(probe.blockBytes), block, error, displayError);
     };

@@ -106,7 +106,8 @@ which report more space than their flash holds. It adds no new way to write:
 - It writes only inside the reported disk size: at most about 530 blocks of
   64 KiB, under 35 MiB in all, on a power-of-two grid, at each smaller power
   of two, and at the very end. Each block names its own offset and a random number for this run.
-  It then flushes, reads every block back past the host cache, and compares.
+  It then flushes, reads the blocks back and compares them. Linux requires
+  successful cache invalidation before reading any block.
 - Cancelling is disabled from this step on, as for any destructive step; the
   restore plan counts it as the first write.
 - A block missing, or found under another offset, stops the restore before the

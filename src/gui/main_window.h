@@ -111,6 +111,7 @@ class MainWindow : public QMainWindow {
     bool m_restoreRunning = false;
     // The scan runs off the GUI thread; Refresh and Restore wait for it.
     bool m_scanning = false;
+    bool m_autoSelectFirstDisk = true;
     // A device change arrived while a scan, a restore or its dialog could not take a rescan.
     bool m_rescanPending = false;
     std::unique_ptr<DeviceWatch> m_deviceWatch;

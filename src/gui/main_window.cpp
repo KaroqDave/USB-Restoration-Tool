@@ -587,9 +587,8 @@ void MainWindow::applyScan(QVector<DiskInfo> disks, const RestoreMessage &error,
     m_disks = std::move(disks);
     renderDisks();
 
-    // A rescan must never move the selection onto another drive, including one that took the
-    // selected drive's device name; with no earlier selection, the first drive is offered.
-    int row = previous || m_disks.isEmpty() ? -1 : 0;
+    // Keep an empty selection after a drive disappears, even if another device event arrives later.
+    int row = m_autoSelectFirstDisk && !m_disks.isEmpty() ? 0 : -1;
     if (previous) {
         for (int i = 0; i < m_disks.size(); ++i) {
             if (isSameRestoreTarget(*previous, m_disks.at(i))) {
@@ -636,6 +635,9 @@ void MainWindow::renderDisks()
 
 void MainWindow::onSelectionChanged()
 {
+    if (selectedDisk()) {
+        m_autoSelectFirstDisk = false;
+    }
     renderSelectedDisk();
     updateRestoreState();
 }

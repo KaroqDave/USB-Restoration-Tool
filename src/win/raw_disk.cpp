@@ -25,6 +25,14 @@ constexpr GUID BasicDataPartitionGuid = {0xebd0a0a2, 0xb9e5, 0x4433, {0x87, 0xc0
 constexpr int MaxNotReadyRetries = 10;
 constexpr DWORD NotReadyRetryDelayMs = 500;
 
+OVERLAPPED positionAt(std::uint64_t offset)
+{
+    OVERLAPPED position = {};
+    position.Offset = static_cast<DWORD>(offset & 0xFFFFFFFFull);
+    position.OffsetHigh = static_cast<DWORD>(offset >> 32);
+    return position;
+}
+
 std::uint64_t alignDown(std::uint64_t value, std::uint64_t alignment)
 {
     return alignment == 0 ? value : (value / alignment) * alignment;
@@ -117,6 +125,24 @@ bool readStorageDeviceDescriptor(HANDLE handle, QByteArray *buffer)
 }
 
 } // namespace
+
+DWORD RawWriteRetry::write(
+    const std::function<DWORD(DWORD *)> &attempt, const std::function<void()> &wait, DWORD *written)
+{
+    for (;;) {
+        *written = 0;
+        const DWORD code = attempt(written);
+        if (code == ERROR_SUCCESS && *written > 0) {
+            m_writeAccepted = true;
+        }
+        // Before the first raw write, Windows may still be removing an old volume.
+        if (code != ERROR_NOT_READY || m_writeAccepted || m_notReadyRetries >= MaxNotReadyRetries) {
+            return code;
+        }
+        ++m_notReadyRetries;
+        wait();
+    }
+}
 
 RawDisk::RawDisk(quint32 diskNumber) : m_diskNumber(diskNumber) {}
 
@@ -376,14 +402,7 @@ bool RawDisk::probeCapacity(
     }
     const auto freeBuffer = qScopeGuard([buffer]() { VirtualFree(buffer, 0, MEM_RELEASE); });
 
-    const auto at = [](std::uint64_t offset) {
-        OVERLAPPED position = {};
-        position.Offset = static_cast<DWORD>(offset & 0xFFFFFFFFull);
-        position.OffsetHigh = static_cast<DWORD>(offset >> 32);
-        return position;
-    };
-    const auto failure = [&](const char *operation, std::uint64_t offset) {
-        const DWORD code = GetLastError();
+    const auto failure = [&](const char *operation, std::uint64_t offset, DWORD code) {
         setRestoreError(
             error,
             displayError,
@@ -397,24 +416,32 @@ bool RawDisk::probeCapacity(
     CapacityProbeDevice calls;
     calls.write = [&](std::uint64_t offset, const QByteArray &block) {
         std::memcpy(buffer, block.constData(), bytes);
-        OVERLAPPED position = at(offset);
         DWORD written = 0;
-        if (!WriteFile(handle, buffer, bytes, &written, &position) || written != bytes) {
-            return failure(QT_TRANSLATE_NOOP("usbrestore::Backend", "write the capacity check to"), offset);
+        const DWORD code = writeAt(handle, offset, buffer, bytes, &written);
+        if (code != ERROR_SUCCESS || written != bytes) {
+            return failure(
+                QT_TRANSLATE_NOOP("usbrestore::Backend", "write the capacity check to"),
+                offset,
+                code == ERROR_SUCCESS ? ERROR_WRITE_FAULT : code);
         }
         return true;
     };
     calls.flush = [&]() {
         if (!FlushFileBuffers(handle)) {
-            return failure(QT_TRANSLATE_NOOP("usbrestore::Backend", "flush the capacity check to"), 0);
+            return failure(QT_TRANSLATE_NOOP("usbrestore::Backend", "flush the capacity check to"), 0, GetLastError());
         }
         return true;
     };
     calls.read = [&](std::uint64_t offset, QByteArray *block) {
-        OVERLAPPED position = at(offset);
+        OVERLAPPED position = positionAt(offset);
         DWORD read = 0;
-        if (!ReadFile(handle, buffer, bytes, &read, &position) || read != bytes) {
-            return failure(QT_TRANSLATE_NOOP("usbrestore::Backend", "read the capacity check from"), offset);
+        if (!ReadFile(handle, buffer, bytes, &read, &position)) {
+            return failure(
+                QT_TRANSLATE_NOOP("usbrestore::Backend", "read the capacity check from"), offset, GetLastError());
+        }
+        if (read != bytes) {
+            return failure(
+                QT_TRANSLATE_NOOP("usbrestore::Backend", "read the capacity check from"), offset, ERROR_READ_FAULT);
         }
         *block = QByteArray(buffer, static_cast<qsizetype>(bytes));
         return true;
@@ -721,6 +748,17 @@ bool RawDisk::createSingleMbrPartition(
     return refreshLayout(error, displayError);
 }
 
+DWORD RawDisk::writeAt(HANDLE handle, std::uint64_t offset, const char *data, DWORD bytes, DWORD *written)
+{
+    return m_writeRetry.write(
+        [=](DWORD *count) -> DWORD {
+            OVERLAPPED position = positionAt(offset);
+            return WriteFile(handle, data, bytes, count, &position) ? ERROR_SUCCESS : GetLastError();
+        },
+        []() { Sleep(NotReadyRetryDelayMs); },
+        written);
+}
+
 bool RawDisk::writeZeros(
     std::uint64_t offset, std::uint64_t bytes, quint32 sectorSize, QString *error, QString *displayError)
 {
@@ -742,14 +780,6 @@ bool RawDisk::writeZeros(
         return false;
     }
 
-    LARGE_INTEGER pointer;
-    pointer.QuadPart = static_cast<LONGLONG>(offset);
-    if (!SetFilePointerEx(m_handle, pointer, nullptr, FILE_BEGIN)) {
-        setRestoreError(
-            error, displayError, lastError(QT_TRANSLATE_NOOP("usbrestore::Backend", "seek to the write position")));
-        return false;
-    }
-
     // Raw physical-drive writes must be whole sectors.
     const std::uint64_t sector = sectorSize == 0 ? 512 : sectorSize;
     const auto bufferSize = static_cast<int>(alignDown(1024ull * 1024ull, sector));
@@ -760,23 +790,8 @@ bool RawDisk::writeZeros(
         const auto toWrite =
             static_cast<DWORD>(qMin<std::uint64_t>(remaining, static_cast<std::uint64_t>(buffer.size())));
         DWORD written = 0;
-        if (!WriteFile(m_handle, buffer.constData(), toWrite, &written, nullptr)) {
-            const DWORD code = GetLastError();
-            // Until a write lands, NOT_READY can be a volume Windows is still removing after the layout
-            // was replaced; once one has, it is the device, and waiting would only delay the error.
-            if (code == ERROR_NOT_READY && !m_writeAccepted && m_notReadyRetries < MaxNotReadyRetries) {
-                ++m_notReadyRetries;
-                Sleep(NotReadyRetryDelayMs);
-                pointer.QuadPart = static_cast<LONGLONG>(offset + (bytes - remaining));
-                if (!SetFilePointerEx(m_handle, pointer, nullptr, FILE_BEGIN)) {
-                    setRestoreError(
-                        error,
-                        displayError,
-                        lastError(QT_TRANSLATE_NOOP("usbrestore::Backend", "seek to the write position")));
-                    return false;
-                }
-                continue;
-            }
+        const DWORD code = writeAt(m_handle, offset + (bytes - remaining), buffer.constData(), toWrite, &written);
+        if (code != ERROR_SUCCESS) {
             setRestoreError(
                 error,
                 displayError,
@@ -798,7 +813,6 @@ bool RawDisk::writeZeros(
                     .arg(m_diskNumber));
             return false;
         }
-        m_writeAccepted = true;
         remaining -= written;
     }
     return true;

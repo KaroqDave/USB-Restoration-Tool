@@ -302,7 +302,15 @@ bool WindowsDiskService::restore(
 
     beginStep(RestoreStep::ProbeCapacity);
     CapacityVerdict verdict;
-    if (!rawDisk.probeCapacity(disk.size, disk.sectorSize, &verdict, &reporter, error, displayError)) {
+    const bool probed = rawDisk.probeCapacity(disk.size, disk.sectorSize, &verdict, &reporter, error, displayError);
+    if (rawDisk.notReadyRetries() > 0) {
+        reporter.detail(QStringLiteral(
+                            "Retried the first capacity check write to disk %1 %2 time(s) after Windows refused "
+                            "it as not ready while removing the old volume.")
+                            .arg(disk.number)
+                            .arg(rawDisk.notReadyRetries()));
+    }
+    if (!probed) {
         return false;
     }
     if (!verdict.genuine) {
@@ -317,15 +325,7 @@ bool WindowsDiskService::restore(
     }
 
     beginStep(RestoreStep::ClearSignatures);
-    const bool cleared = rawDisk.clearPartitionSignatures(disk.size, disk.sectorSize, error, displayError);
-    if (rawDisk.notReadyRetries() > 0) {
-        reporter.detail(QStringLiteral(
-                            "Retried the first write to disk %1 %2 time(s) after Windows refused it as not "
-                            "ready while removing the old volume.")
-                            .arg(disk.number)
-                            .arg(rawDisk.notReadyRetries()));
-    }
-    if (!cleared) {
+    if (!rawDisk.clearPartitionSignatures(disk.size, disk.sectorSize, error, displayError)) {
         return false;
     }
 

@@ -224,6 +224,10 @@
         <translation>Die Änderungen auf %1 konnten nicht gespeichert werden</translation>
     </message>
     <message>
+        <source>Could not clear the read cache for %1</source>
+        <translation>Der Lesecache für %1 konnte nicht geleert werden</translation>
+    </message>
+    <message>
         <source>%1 is not open, so its partition table could not be re-read.</source>
         <translation>%1 ist nicht geöffnet. Die Partitionstabelle konnte daher nicht neu eingelesen werden.</translation>
     </message>
@@ -490,10 +494,6 @@ Ziehen Sie das Laufwerk ab, stecken Sie es wieder ein und starten Sie die Wieder
     <message>
         <source>Could not clear old signatures on disk %1: %2 Restart the app and try again.</source>
         <translation>Alte Signaturen auf Datenträger %1 konnten nicht gelöscht werden: %2 Starten Sie die Anwendung neu und versuchen Sie es erneut.</translation>
-    </message>
-    <message>
-        <source>seek to the write position</source>
-        <translation>die Schreibposition ansteuern</translation>
     </message>
     <message>
         <source>Could not clear old signatures on disk %1</source>

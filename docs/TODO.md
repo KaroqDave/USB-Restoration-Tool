@@ -27,6 +27,11 @@
 
 ## Recently completed
 
+- 2026-12-02: Review fixes for 2.0.0. Windows retries the first raw probe write
+  while the old volume is leaving. Linux requires cache invalidation before
+  reading back the probe. Rescans keep a cleared selection empty after drive
+  removal. Preview publishing and cleanup share a queue and check the PR state.
+
 - 2026-12-01: Preview builds. `build.yml` publishes every green same-repository
   pull request run as the pre-release `preview-pr-N` and every green push to
   `main` as `nightly`, skipping a run a newer commit has overtaken;

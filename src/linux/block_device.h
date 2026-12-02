@@ -28,6 +28,8 @@ class BlockDevice {
         Exclusive,
     };
 
+    enum class CacheInvalidation { BestEffort, Required };
+
     explicit BlockDevice(QString devicePath);
     ~BlockDevice();
 
@@ -65,9 +67,11 @@ class BlockDevice {
         quint32 sectorSize,
         QString *error = nullptr,
         QString *displayError = nullptr);
-    bool flush(QString *error = nullptr, QString *displayError = nullptr);
+    bool flush(
+        QString *error = nullptr,
+        QString *displayError = nullptr,
+        CacheInvalidation cacheInvalidation = CacheInvalidation::BestEffort);
 
-    // Goes to the drive for anything written before the last flush(), which drops the cached copy.
     bool readAt(
         std::uint64_t offset,
         qsizetype bytes,

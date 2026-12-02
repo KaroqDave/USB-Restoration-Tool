@@ -12,8 +12,19 @@
 #include <Windows.h>
 
 #include <cstdint>
+#include <functional>
 
 namespace usbrestore {
+
+class RawWriteRetry {
+  public:
+    DWORD write(const std::function<DWORD(DWORD *)> &attempt, const std::function<void()> &wait, DWORD *written);
+    int notReadyRetries() const { return m_notReadyRetries; }
+
+  private:
+    bool m_writeAccepted = false;
+    int m_notReadyRetries = 0;
+};
 
 // Call verifyIdentity() before anything destructive: a disk number is not a stable device name.
 class RawDisk {
@@ -56,7 +67,7 @@ class RawDisk {
     bool replaceLayoutWithEmptyGpt(QString *error = nullptr, QString *displayError = nullptr);
 
     // Writes refused as NOT_READY and retried before the first one landed, so the log can say so.
-    int notReadyRetries() const { return m_notReadyRetries; }
+    int notReadyRetries() const { return m_writeRetry.notReadyRetries(); }
 
     // Windows writes the table itself, so unlike on Linux no table bytes are built here.
     bool createSinglePartition(
@@ -77,14 +88,14 @@ class RawDisk {
     bool createGptDisk(GUID *diskId, QString *error, QString *displayError = nullptr);
     bool writeZeros(
         std::uint64_t offset, std::uint64_t bytes, quint32 sectorSize, QString *error, QString *displayError = nullptr);
+    DWORD writeAt(HANDLE handle, std::uint64_t offset, const char *data, DWORD bytes, DWORD *written);
     bool layoutHasPartitions(bool *hasPartitions, QString *error, QString *displayError = nullptr) const;
     RestoreMessage lastError(const char *operation) const;
 
     quint32 m_diskNumber = 0;
     HANDLE m_handle = INVALID_HANDLE_VALUE;
     bool m_locked = false;
-    bool m_writeAccepted = false;
-    int m_notReadyRetries = 0;
+    RawWriteRetry m_writeRetry;
 };
 
 } // namespace usbrestore

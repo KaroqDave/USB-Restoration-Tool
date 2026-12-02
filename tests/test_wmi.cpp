@@ -105,6 +105,48 @@ class WmiTests : public QObject {
         }
     }
 
+    void retriesNotReadyOnlyUntilTheFirstRawWriteLands()
+    {
+        RawWriteRetry retry;
+        int attempts = 0;
+        int waits = 0;
+        DWORD written = 0;
+        const auto wait = [&]() { ++waits; };
+        const auto retryThenWrite = [&](DWORD *count) -> DWORD {
+            if (++attempts < 3) {
+                return ERROR_NOT_READY;
+            }
+            *count = 64 * 1024;
+            return ERROR_SUCCESS;
+        };
+        QCOMPARE(retry.write(retryThenWrite, wait, &written), DWORD(ERROR_SUCCESS));
+        QCOMPARE(written, DWORD(64 * 1024));
+        QCOMPARE(attempts, 3);
+        QCOMPARE(waits, 2);
+        QCOMPARE(retry.notReadyRetries(), 2);
+
+        const auto notReady = [](DWORD *) -> DWORD { return ERROR_NOT_READY; };
+        QCOMPARE(retry.write(notReady, wait, &written), DWORD(ERROR_NOT_READY));
+        QCOMPARE(written, DWORD(0));
+        QCOMPARE(waits, 2);
+    }
+
+    void boundsRawWriteRetriesAndRejectsOtherErrorsImmediately()
+    {
+        RawWriteRetry retry;
+        int waits = 0;
+        DWORD written = 0;
+        const auto wait = [&]() { ++waits; };
+        const auto denied = [](DWORD *) -> DWORD { return ERROR_ACCESS_DENIED; };
+        QCOMPARE(retry.write(denied, wait, &written), DWORD(ERROR_ACCESS_DENIED));
+        QCOMPARE(waits, 0);
+
+        const auto notReady = [](DWORD *) -> DWORD { return ERROR_NOT_READY; };
+        QCOMPARE(retry.write(notReady, wait, &written), DWORD(ERROR_NOT_READY));
+        QCOMPARE(waits, 10);
+        QCOMPARE(retry.notReadyRetries(), 10);
+    }
+
     void translatesNativeErrorsWhileKeepingEnglishDiagnostics()
     {
         Translations translations;

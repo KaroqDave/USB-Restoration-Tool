@@ -296,7 +296,7 @@ jobs:
       pull-requests: write
     concurrency:
       group: preview-${{ github.event.pull_request.number || 'nightly' }}
-      cancel-in-progress: true
+      queue: max
 
     steps:
       - name: Download the packages
@@ -321,7 +321,12 @@ jobs:
             tag="preview-pr-$PR_NUMBER"
             title="Preview of pull request #$PR_NUMBER"
             target="$PR_HEAD"
-            current="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq .head.sha)"
+            pr="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq '[.state, .head.sha] | join(" ")')"
+            read -r state current <<< "$pr"
+            if [ "$state" != open ]; then
+              echo "Pull request #$PR_NUMBER is closed; skipping preview."
+              exit 0
+            fi
             source="pull request #$PR_NUMBER at $target, merged into main for the build"
             lifetime="It is replaced on every push to the pull request and deleted when the pull request closes."
           else

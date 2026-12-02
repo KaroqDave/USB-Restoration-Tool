@@ -446,6 +446,29 @@ class LinuxTests : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(changes > 0, 5000);
     }
 
+    void refusesToVerifyCapacityWhenTheReadCacheCannotBeCleared()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile image(dir.filePath(QStringLiteral("image")));
+        QVERIFY(image.open(QIODevice::ReadWrite));
+        QVERIFY(image.resize(8 * MiB));
+        image.close();
+
+        // A regular file accepts writes and fsync but does not support BLKFLSBUF.
+        BlockDevice device(image.fileName());
+        QString error;
+        QVERIFY2(device.open(BlockDevice::Access::Exclusive, &error), qPrintable(error));
+        DiskInfo disk;
+        disk.deviceId = image.fileName();
+        disk.size = 8 * MiB;
+        disk.sectorSize = 512;
+        Reporter reporter;
+        QVERIFY(!probeLinuxCapacity(device, disk, reporter, &error));
+        QVERIFY2(error.contains(QStringLiteral("Could not clear the read cache")), qPrintable(error));
+        QVERIFY(device.flush());
+    }
+
     void passesAGenuineDriveThroughTheCapacityProbe()
     {
         if (!qEnvironmentVariableIsSet("USBRESTORE_TEST_LOOP")) {

@@ -663,6 +663,19 @@ class GuiTests : public QObject {
         QCOMPARE(list->currentRow(), -1);
         QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
         QCOMPARE(textOf<QLabel>(window, "detailTitle"), QStringLiteral("No disk selected"));
+
+        service.deviceChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 3, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(list->currentRow(), -1);
+        QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+
+        list->setCurrentRow(1);
+        service.deviceChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 4, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(list->currentRow(), 1);
+        QVERIFY(find<QPushButton>(window, "restoreUsb")->isEnabled());
     }
 
     void waitsForTheRestoreDialogBeforeRescanning()

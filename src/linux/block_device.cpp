@@ -462,9 +462,9 @@ bool BlockDevice::readAt(
     return true;
 }
 
-bool BlockDevice::flush(QString *error, QString *displayError)
+bool BlockDevice::flush(QString *error, QString *displayError, CacheInvalidation cacheInvalidation)
 {
-    if (m_fd < 0) {
+    if (m_fd < 0 && cacheInvalidation == CacheInvalidation::BestEffort) {
         return true;
     }
     if (::fsync(m_fd) != 0) {
@@ -478,8 +478,18 @@ bool BlockDevice::flush(QString *error, QString *displayError)
                 errorNumber));
         return false;
     }
-    // Drop the cached copy so the partition scan reads the new table, not the old one.
-    ::ioctl(m_fd, BLKFLSBUF, 0);
+    // A buffered read could return the probe's own writes without checking the drive.
+    if (::ioctl(m_fd, BLKFLSBUF, 0) != 0 && cacheInvalidation == CacheInvalidation::Required) {
+        const int errorNumber = errno;
+        setRestoreError(
+            error,
+            displayError,
+            deviceErrorMessage(
+                restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not clear the read cache for %1"))
+                    .arg(m_devicePath),
+                errorNumber));
+        return false;
+    }
     return true;
 }
 
