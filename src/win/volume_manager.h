@@ -2,14 +2,48 @@
 
 #include "core/disk.h"
 #include "platform/disk_service.h"
+#include "win/windows_util.h"
 #include "win/wmi.h"
 
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 #include <Windows.h>
 
 namespace usbrestore {
+
+// Windows calls are passed in so tests can stage drive-letter races.
+struct DriveLetterCalls {
+    // The volume's first drive root, empty while it has none.
+    std::function<QString()> currentRoot;
+    // A free drive root, empty when every letter is taken.
+    std::function<QString()> freeRoot;
+    // ERROR_SUCCESS, or why the volume could not be mounted there.
+    std::function<DWORD(const QString &root)> assign;
+};
+
+// Windows' automount can give the volume a letter between the check and the assignment, and
+// another device can take the chosen letter; both are retried until timeoutMs. Empty on failure,
+// with lastError and refusedRoot set to the last refusal, or ERROR_SUCCESS when no letter was free.
+QString
+assignDriveLetter(const DriveLetterCalls &calls, int timeoutMs, DWORD *lastError, QString *refusedRoot = nullptr);
+
+VolumeOwnershipResult waitForVolumeOwnership(const std::function<VolumeOwnershipResult()> &query, int timeoutMs);
+
+struct FormattedVolumeCalls {
+    std::function<bool(const QString &volumeName, QString *fileSystem, QString *label)> readInformation;
+    std::function<bool(const QString &volumeName, const QString &label)> writeLabel;
+    std::function<QString(const QString &driveRoot)> volumeAtDriveRoot;
+};
+
+bool verifyFormattedVolume(
+    const FormattedVolumeCalls &calls,
+    const QString &volumeName,
+    const QString &driveRoot,
+    const QString &fileSystem,
+    const QString &label);
 
 class VolumeManager {
   public:
@@ -61,8 +95,13 @@ class VolumeManager {
 
     QString mountVolume(const QString &volumeName, QString *error = nullptr, QString *displayError = nullptr) const;
 
-    bool volumePathBelongsToDisk(
-        const QString &volumeName, quint32 diskNumber, QString *error = nullptr, QString *displayError = nullptr) const;
+    // Gives a transient open or extent-query failure up to timeoutMs to clear.
+    bool confirmVolumeOnDisk(
+        const QString &volumeName,
+        quint32 diskNumber,
+        int timeoutMs,
+        QString *error = nullptr,
+        QString *displayError = nullptr) const;
 
     // Re-checks first that the volume still sits on diskNumber.
     bool formatVolume(

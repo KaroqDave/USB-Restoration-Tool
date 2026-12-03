@@ -11,12 +11,16 @@
 #include <QPointer>
 #include <QVector>
 
+#include <memory>
+#include <optional>
+
 class QCloseEvent;
 class QComboBox;
 class QDialog;
 class QEvent;
 class QGroupBox;
 class QLabel;
+class QLineEdit;
 class QLayout;
 class QListWidget;
 class QPushButton;
@@ -48,6 +52,7 @@ class MainWindow : public QMainWindow {
 
   private slots:
     void refreshDisks();
+    void rescanAfterDeviceChange();
     void onSelectionChanged();
     void updateRestoreState();
     void startRestore();
@@ -91,6 +96,8 @@ class MainWindow : public QMainWindow {
     void beginRestore(const RestoreRequest &request);
     PartitionStyle selectedPartitionStyle() const;
     FileSystemType selectedFileSystem() const;
+    QString selectedVolumeLabel() const;
+    int selectedDiskRow() const;
     const DiskInfo *selectedDisk() const;
     bool waitForRestoreThread(int timeoutMs = 30000);
 
@@ -106,6 +113,11 @@ class MainWindow : public QMainWindow {
     bool m_restoreRunning = false;
     // The scan runs off the GUI thread; Refresh and Restore wait for it.
     bool m_scanning = false;
+    bool m_autoSelectFirstDisk = true;
+    std::optional<DiskInfo> m_selectionHeldThroughScanError;
+    // A device change arrived while a scan, a restore or its dialog could not take a rescan.
+    bool m_rescanPending = false;
+    std::unique_ptr<DeviceWatch> m_deviceWatch;
 
     // Stall watch: tells a stick stuck in uninterruptible sleep apart from a hung program.
     QElapsedTimer m_restoreActivity;
@@ -114,6 +126,7 @@ class MainWindow : public QMainWindow {
 
     // The result describes the confirmed request, not a later selection.
     FileSystemType m_restoreFileSystem = FileSystemType::ExFat;
+    QString m_restoreVolumeLabel;
 
     QListWidget *m_diskList = nullptr;
     QLabel *m_subtitle = nullptr;
@@ -126,6 +139,7 @@ class MainWindow : public QMainWindow {
     QLabel *m_detailLabel = nullptr;
     QLabel *m_partitionLabel = nullptr;
     QLabel *m_filesystemLabel = nullptr;
+    QLabel *m_volumeLabelCaption = nullptr;
     QLabel *m_warningTitle = nullptr;
     QLabel *m_warningDetail = nullptr;
     QLabel *m_activityCaption = nullptr;
@@ -134,6 +148,7 @@ class MainWindow : public QMainWindow {
     QGroupBox *m_restoreCard = nullptr;
     QComboBox *m_styleCombo = nullptr;
     QComboBox *m_fileSystemCombo = nullptr;
+    QLineEdit *m_volumeLabelEdit = nullptr;
     QPushButton *m_refreshButton = nullptr;
     QPushButton *m_restoreButton = nullptr;
     QPushButton *m_themeButton = nullptr;
@@ -143,6 +158,8 @@ class MainWindow : public QMainWindow {
     QPushButton *m_openLogButton = nullptr;
     QPushButton *m_activityCloseButton = nullptr;
     QTimer *m_stallTimer = nullptr;
+    // One plug raises a burst of events; the rescan waits for them to stop.
+    QTimer *m_rescanTimer = nullptr;
     QTextEdit *m_log = nullptr;
     QPointer<QDialog> m_activityDialog;
     QPointer<RestoreDialog> m_restoreDialog;

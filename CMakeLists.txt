@@ -1,10 +1,19 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(USBRestorationTool
-    VERSION 1.9.5
+    VERSION 2.0.0
     DESCRIPTION "Restore ISO-written USB drives to one clean volume"
     LANGUAGES CXX
 )
+
+# Shown beside the version in preview builds, such as "PR 17 preview build 42"; empty for
+# releases. Display only: the helper and the packages keep PROJECT_VERSION, which the
+# packaging scripts check the helper against.
+set(USBRESTORE_BUILD_LABEL "$ENV{USBRESTORE_BUILD_LABEL}" CACHE STRING "Label shown beside the version in preview builds")
+# No "#" or quotes: it travels as a compiler definition.
+if(NOT USBRESTORE_BUILD_LABEL MATCHES "^[-+. A-Za-z0-9]*$")
+    message(FATAL_ERROR "USBRESTORE_BUILD_LABEL may hold only letters, digits, spaces and -+.")
+endif()
 
 if(NOT WIN32 AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     message(FATAL_ERROR
@@ -110,6 +119,8 @@ get_filename_component(QT_INSTALL_PREFIX "${Qt6_DIR}/../../.." ABSOLUTE)
 # of it. This is the half that decides whether a disk may be erased and what
 # gets written to it, and the half the tests cover.
 set(USBRESTORE_CORE_SOURCES
+    src/core/capacity_probe.cpp
+    src/core/capacity_probe.h
     src/core/disk.cpp
     src/core/disk.h
     src/core/language.cpp
@@ -142,6 +153,8 @@ set(USBRESTORE_WIN_SOURCES
     src/win/raw_disk.h
     src/win/volume_manager.cpp
     src/win/volume_manager.h
+    src/win/windows_device_watch.cpp
+    src/win/windows_device_watch.h
     src/win/windows_disk_service.cpp
     src/win/windows_disk_service.h
     src/win/windows_util.cpp
@@ -172,6 +185,8 @@ set(USBRESTORE_LINUX_SOURCES
     ${USBRESTORE_LINUX_RESTORE_SOURCES}
     src/linux/helper_client.cpp
     src/linux/helper_client.h
+    src/linux/linux_device_watch.cpp
+    src/linux/linux_device_watch.h
     src/linux/linux_disk_service.cpp
     src/linux/linux_disk_service.h
 )
@@ -211,7 +226,9 @@ endfunction()
 # separators in the UI strings are compiled as the UTF-8 that QStringLiteral expects.
 function(usbrestore_configure target)
     target_include_directories(${target} PRIVATE src)
-    target_compile_definitions(${target} PRIVATE USBRESTORE_APP_VERSION="${PROJECT_VERSION}")
+    target_compile_definitions(${target} PRIVATE
+        USBRESTORE_APP_VERSION="${PROJECT_VERSION}"
+        USBRESTORE_BUILD_LABEL="${USBRESTORE_BUILD_LABEL}")
     if(WIN32)
         target_compile_definitions(${target} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
     endif()
@@ -488,7 +505,8 @@ if(USBRESTORE_BUILD_TESTS)
 
     if(NOT WIN32)
         add_executable(usb-linux-tests tests/test_linux.cpp src/platform/translations.cpp
-            src/linux/linux_disk_service.cpp src/linux/helper_client.cpp ${USBRESTORE_LINUX_RESTORE_SOURCES})
+            src/linux/linux_disk_service.cpp src/linux/linux_device_watch.cpp src/linux/helper_client.cpp
+            ${USBRESTORE_LINUX_RESTORE_SOURCES})
         usbrestore_configure(usb-linux-tests)
         target_compile_definitions(usb-linux-tests PRIVATE USBRESTORE_HELPER_PATH="${USBRESTORE_HELPER_PATH}")
         target_link_libraries(usb-linux-tests PRIVATE ${USBRESTORE_TEST_CORE} Qt6::Test)

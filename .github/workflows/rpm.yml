@@ -6,11 +6,18 @@ on:
       artifact-name:
         type: string
         required: true
+      # Display only; see USBRESTORE_BUILD_LABEL in CMakeLists.txt.
+      build-label:
+        type: string
+        required: false
+        default: ""
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     container: registry.fedoraproject.org/fedora:43
+    env:
+      USBRESTORE_BUILD_LABEL: ${{ inputs.build-label }}
 
     steps:
       - name: Install build and test dependencies

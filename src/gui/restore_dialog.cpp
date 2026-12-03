@@ -44,6 +44,8 @@ QString stepTitle(RestoreStep step)
         return RestoreDialog::tr("Remove old partitions");
     case RestoreStep::LockDrive:
         return RestoreDialog::tr("Lock the drive");
+    case RestoreStep::ProbeCapacity:
+        return RestoreDialog::tr("Check the real capacity");
     case RestoreStep::ClearSignatures:
         return RestoreDialog::tr("Clear old disk signatures");
     case RestoreStep::ResetToRaw:

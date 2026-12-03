@@ -1,0 +1,50 @@
+name: Preview cleanup
+
+# The "preview-pr-N" pre-release from build.yml outlives its pull request otherwise.
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  delete-preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: preview-${{ github.event.pull_request.number }}
+      queue: max
+
+    steps:
+      - name: Delete the pre-release and its tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          state="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq .state)"
+          if [ "$state" != closed ]; then
+            exit 0
+          fi
+          tag="preview-pr-$PR_NUMBER"
+          resource_exists() {
+            local response
+            if response="$(gh api "$1" --silent 2>&1)"; then
+              return 0
+            fi
+            if [[ "$response" == *"(HTTP 404)" || "$response" == *"(HTTP 404)"$'\n'* ]]; then
+              return 1
+            fi
+            printf '%s\n' "$response" >&2
+            exit 1
+          }
+
+          if resource_exists "repos/$GH_REPO/releases/tags/$tag"; then
+            gh release delete "$tag" --yes
+          fi
+          if resource_exists "repos/$GH_REPO/git/ref/tags/$tag"; then
+            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$tag" --silent
+          fi

@@ -7,6 +7,7 @@
 #include <QString>
 #include <QVector>
 
+#include <functional>
 #include <memory>
 
 namespace usbrestore {
@@ -62,6 +63,12 @@ enum class PrivilegeMode {
     None,
 };
 
+// Holds a device-change subscription; destroying it stops the callbacks.
+class DeviceWatch {
+  public:
+    virtual ~DeviceWatch() = default;
+};
+
 class DiskService {
   public:
     virtual ~DiskService() = default;
@@ -76,6 +83,15 @@ class DiskService {
 
     // A RestoreMessage, so a scan failure left on screen can follow a language change.
     virtual QVector<DiskInfo> listUsbDisks(RestoreMessage *error = nullptr) const = 0;
+
+    // `changed` runs on the calling thread, often several times per plug, when a disk or a
+    // mount may have come or gone. It only prompts a rescan, so a spurious call is harmless.
+    // Null when the platform cannot watch; Refresh still works.
+    virtual std::unique_ptr<DeviceWatch> watchDevices(std::function<void()> changed) const
+    {
+        Q_UNUSED(changed);
+        return nullptr;
+    }
 
     virtual bool refreshDisk(
         const DiskInfo &disk, DiskInfo *current, QString *error = nullptr, QString *displayError = nullptr) const = 0;

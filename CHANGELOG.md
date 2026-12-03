@@ -4,12 +4,48 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 2.0.0 - Unreleased
+
+Counterfeit-drive detection, a self-updating drive list and a chosen volume
+label. The helper protocol is version 6, so the app and helper upgrade together.
 
 ### Added
 
+- The drive list updates by itself when a USB drive is plugged in or removed,
+  and on Linux when a drive is mounted or unmounted. Refresh still scans on
+  demand. Rescans wait while a restore or its confirmation is open, and keep
+  the selected drive selected; if it is gone, nothing is selected rather than
+  another drive.
+- The volume label can be chosen; `USB` stays the default. Labels use ASCII
+  letters, digits, spaces, `-` and `_`, up to 11 characters for exFAT and
+  FAT32, 16 for ext4 and 32 for NTFS. FAT32 labels are shown and written in
+  upper case. The Linux helper and both backends re-check the label against the
+  chosen filesystem before anything is written.
+- Every restore checks that the drive holds what it reports before creating
+  the final partition. It writes and reads back under 35 MiB of tagged blocks
+  across the drive. A readback mismatch, or a write or read that fails after
+  earlier ones succeeded, stops the restore. The message gives a capacity
+  estimate when the samples support one, or says where the drive stopped
+  working. On Windows, the check
+  follows removal of the old partitions. The GUI and Linux helper (protocol
+  version 6) must be upgraded together.
 - The Windows release zip has a `.zip.sha256` checksum beside it, like the
   AppImage, `.deb` and `.rpm`.
+
+### Fixed
+
+- On Linux, a restore no longer reports that the new partition "did not appear
+  as a partition" when udev briefly removes and re-adds it after the disk is
+  closed. The check is retried until the partition settles, but a drive that
+  was swapped for another is still refused at once.
+- On Windows, a restore no longer fails with "Could not mount the restored
+  volume" when Windows gives the new volume a drive letter at the same moment
+  the restore does, or another device takes the letter first. The restore
+  keeps the letter Windows assigned or tries the next free one for up to 10
+  seconds.
+- On Windows, the check that the new volume is on the restored disk waits up to
+  10 seconds for a volume the disk refresh briefly took away. A volume that
+  belongs to another disk is still refused at once.
 
 ## 1.9.5 - 2026-11-06
 

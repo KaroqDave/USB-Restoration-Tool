@@ -12,7 +12,7 @@ namespace usbrestore {
 // the helper checks against its own enumeration, never grants (docs/polkit-helper.md).
 
 // Bump whenever the meaning of any argument or output line changes.
-inline constexpr int RestoreProtocolVersion = 5;
+inline constexpr int RestoreProtocolVersion = 6;
 
 inline constexpr char ProtocolVersionFlag[] = "--protocol-version";
 
@@ -86,8 +86,6 @@ struct RestoreArguments {
 // Only rejects the obviously malformed; the path must still name a directory under
 // /sys/block, which is what rules out partitions.
 bool isPlausibleDeviceNodePath(const QString &path);
-
-bool isValidVolumeLabel(const QString &label);
 
 // Excludes the program name.
 QStringList buildRestoreArguments(

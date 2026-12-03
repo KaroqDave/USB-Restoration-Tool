@@ -32,6 +32,19 @@ constexpr std::uint64_t WriteChunkBytes = 4ull * 1024ull * 1024ull;
 
 } // namespace
 
+bool isMediaErrorNumber(int errorNumber)
+{
+    switch (errorNumber) {
+    case EIO:
+    case ENOSPC:
+    case EREMOTEIO:
+    case ENODATA:
+        return true;
+    default:
+        return false;
+    }
+}
+
 RestoreMessage deviceErrorMessage(const RestoreMessage &context, int errorNumber)
 {
     // strerror() is a code the user cannot act on; these are the cases that
@@ -367,6 +380,7 @@ bool BlockDevice::writeAt(std::uint64_t offset, const QByteArray &data, QString 
                 continue;
             }
             const int errorNumber = errno;
+            m_lastIoError = errorNumber;
             setRestoreError(
                 error,
                 displayError,
@@ -376,6 +390,7 @@ bool BlockDevice::writeAt(std::uint64_t offset, const QByteArray &data, QString 
             return false;
         }
         if (result == 0) {
+            m_lastIoError = EIO;
             setRestoreError(
                 error,
                 displayError,
@@ -388,6 +403,7 @@ bool BlockDevice::writeAt(std::uint64_t offset, const QByteArray &data, QString 
         }
         written += result;
     }
+    m_lastIoError = 0;
     return true;
 }
 
@@ -424,9 +440,49 @@ bool BlockDevice::writeZeros(
     return true;
 }
 
-bool BlockDevice::flush(QString *error, QString *displayError)
+bool BlockDevice::readAt(
+    std::uint64_t offset, qsizetype bytes, QByteArray *data, QString *error, QString *displayError) const
 {
     if (m_fd < 0) {
+        setRestoreError(
+            error,
+            displayError,
+            restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "%1 is not open, so nothing could be read from it."))
+                .arg(m_devicePath));
+        return false;
+    }
+    QByteArray buffer(bytes, Qt::Uninitialized);
+    qsizetype done = 0;
+    while (done < bytes) {
+        const ssize_t result = ::pread(
+            m_fd,
+            buffer.data() + done,
+            static_cast<size_t>(bytes - done),
+            static_cast<off_t>(offset + static_cast<std::uint64_t>(done)));
+        if (result < 0 && errno == EINTR) {
+            continue;
+        }
+        if (result <= 0) {
+            const int errorNumber = result < 0 ? errno : EIO;
+            m_lastIoError = errorNumber;
+            setRestoreError(
+                error,
+                displayError,
+                deviceErrorMessage(
+                    restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not read from %1")).arg(m_devicePath),
+                    errorNumber));
+            return false;
+        }
+        done += result;
+    }
+    *data = buffer;
+    m_lastIoError = 0;
+    return true;
+}
+
+bool BlockDevice::flush(QString *error, QString *displayError, CacheInvalidation cacheInvalidation)
+{
+    if (m_fd < 0 && cacheInvalidation == CacheInvalidation::BestEffort) {
         return true;
     }
     if (::fsync(m_fd) != 0) {
@@ -440,8 +496,18 @@ bool BlockDevice::flush(QString *error, QString *displayError)
                 errorNumber));
         return false;
     }
-    // Drop the cached copy so the partition scan reads the new table, not the old one.
-    ::ioctl(m_fd, BLKFLSBUF, 0);
+    // A buffered read could return the probe's own writes without checking the drive.
+    if (::ioctl(m_fd, BLKFLSBUF, 0) != 0 && cacheInvalidation == CacheInvalidation::Required) {
+        const int errorNumber = errno;
+        setRestoreError(
+            error,
+            displayError,
+            deviceErrorMessage(
+                restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not clear the read cache for %1"))
+                    .arg(m_devicePath),
+                errorNumber));
+        return false;
+    }
     return true;
 }
 

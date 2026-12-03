@@ -143,10 +143,15 @@ void fuzzRestoreArguments(Input &input)
             FUZZ_REQUIRE(argument.lastIndexOf(QLatin1Char('/')) == 4);
             FUZZ_REQUIRE(!argument.contains(QStringLiteral("..")));
         }
-        if (isValidVolumeLabel(argument)) {
-            FUZZ_REQUIRE(!argument.isEmpty() && argument.size() <= 11);
-            FUZZ_REQUIRE(!argument.startsWith(QLatin1Char('-')));
-            FUZZ_REQUIRE(argument.toLatin1() == argument.toUtf8());
+        for (const FileSystemType fileSystem :
+             {FileSystemType::ExFat, FileSystemType::Fat32, FileSystemType::Ntfs, FileSystemType::Ext4}) {
+            if (isValidVolumeLabel(argument, fileSystem)) {
+                FUZZ_REQUIRE(!argument.isEmpty() && argument.size() <= maxVolumeLabelLength(fileSystem));
+                FUZZ_REQUIRE(argument.size() <= 32);
+                FUZZ_REQUIRE(!argument.startsWith(QLatin1Char('-')));
+                FUZZ_REQUIRE(argument.toLatin1() == argument.toUtf8());
+                FUZZ_REQUIRE(normalizedVolumeLabel(argument, fileSystem) == argument);
+            }
         }
     }
 
@@ -159,7 +164,7 @@ void fuzzRestoreArguments(Input &input)
 
     const DiskInfo &claimed = parsed.expected;
     FUZZ_REQUIRE(isPlausibleDeviceNodePath(claimed.deviceId) && claimed.displayId == claimed.deviceId);
-    FUZZ_REQUIRE(isValidVolumeLabel(parsed.volumeLabel));
+    FUZZ_REQUIRE(isValidVolumeLabel(parsed.volumeLabel, parsed.fileSystem));
     FUZZ_REQUIRE(claimed.size != 0 && claimed.sectorSize != 0);
 
     // The reason the helper may take arguments at all: none of them can say USB.

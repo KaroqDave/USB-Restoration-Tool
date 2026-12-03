@@ -2,6 +2,7 @@
 
 #include "core/safety.h"
 #include "win/raw_disk.h"
+#include "win/windows_device_watch.h"
 #include "win/volume_manager.h"
 #include "win/windows_util.h"
 #include "win/wmi.h"
@@ -20,6 +21,8 @@ namespace {
 constexpr int NewVolumeTimeoutMs = 60 * 1000;
 // Windows removes a volume only after its partition has left the layout.
 constexpr int OldVolumeTimeoutMs = 30 * 1000;
+// A refresh can take the new volume away briefly; it is not waited for after it answers for another disk.
+constexpr int RefreshedVolumeTimeoutMs = 10 * 1000;
 constexpr std::uint64_t MaximumWindowsFat32VolumeBytes = 32ull * 1024ull * 1024ull * 1024ull;
 
 quint32 windowsFat32AllocationUnitSize(const DiskInfo &disk)
@@ -67,6 +70,11 @@ QString WindowsDiskService::privilegeHint() const
         "usbrestore::DiskService",
         "USB Restoration Tool needs Administrator permission to restore USB disks.\n\n"
         "Close this window and start the app again, approving the Windows permission prompt.");
+}
+
+std::unique_ptr<DeviceWatch> WindowsDiskService::watchDevices(std::function<void()> changed) const
+{
+    return watchWindowsDevices(std::move(changed));
 }
 
 QVector<DiskInfo> WindowsDiskService::listUsbDisks(RestoreMessage *error) const
@@ -167,8 +175,12 @@ bool WindowsDiskService::restore(
             &failure.english,
             &failure.display,
             [&](QString *text, TextMode mode) { return isSafeRestoreTarget(disk, request.guard, text, mode); }) ||
+        !checkRestoreError(
+            &failure.english,
+            &failure.display,
+            [&](QString *text, TextMode mode) { return canCreatePartitionLayout(request.style, disk, text, mode); }) ||
         !checkRestoreError(&failure.english, &failure.display, [&](QString *text, TextMode mode) {
-            return canCreatePartitionLayout(request.style, disk, text, mode);
+            return checkVolumeLabel(request.volumeLabel, request.fileSystem, text, mode);
         })) {
         return refuse();
     }
@@ -288,16 +300,45 @@ bool WindowsDiskService::restore(
         return false;
     }
 
-    beginStep(RestoreStep::ClearSignatures);
-    const bool cleared = rawDisk.clearPartitionSignatures(disk.size, disk.sectorSize, error, displayError);
+    beginStep(RestoreStep::ProbeCapacity);
+    CapacityVerdict verdict;
+    CapacityProbeFailure probeFailure;
+    QString ioError;
+    QString ioDisplayError;
+    const bool probed = rawDisk.probeCapacity(
+        disk.size, disk.sectorSize, &verdict, &probeFailure, &reporter, &ioError, &ioDisplayError);
     if (rawDisk.notReadyRetries() > 0) {
         reporter.detail(QStringLiteral(
-                            "Retried the first write to disk %1 %2 time(s) after Windows refused it as not "
-                            "ready while removing the old volume.")
+                            "Retried the first capacity check write to disk %1 %2 time(s) after Windows refused "
+                            "it as not ready while removing the old volume.")
                             .arg(disk.number)
                             .arg(rawDisk.notReadyRetries()));
     }
-    if (!cleared) {
+    const QString name = disk.displayId.isEmpty() ? disk.deviceId : disk.displayId;
+    if (!probed) {
+        reporter.detail(QStringLiteral("Capacity check stopped at byte %1: %2").arg(probeFailure.offset).arg(ioError));
+        setRestoreError(
+            error,
+            displayError,
+            suggestsCounterfeit(probeFailure)
+                ? RestoreMessage{
+                      capacityProbeIoRefusal(name, disk.size, probeFailure, ioError),
+                      capacityProbeIoRefusal(name, disk.size, probeFailure, ioDisplayError.isEmpty() ? ioError : ioDisplayError, TextMode::Display)}
+                : RestoreMessage{ioError, ioDisplayError.isEmpty() ? ioError : ioDisplayError});
+        return false;
+    }
+    if (!verdict.genuine) {
+        setRestoreError(
+            error,
+            displayError,
+            RestoreMessage{
+                capacityProbeRefusal(name, disk.size, verdict),
+                capacityProbeRefusal(name, disk.size, verdict, TextMode::Display)});
+        return false;
+    }
+
+    beginStep(RestoreStep::ClearSignatures);
+    if (!rawDisk.clearPartitionSignatures(disk.size, disk.sectorSize, error, displayError)) {
         return false;
     }
 
@@ -321,7 +362,8 @@ bool WindowsDiskService::restore(
 
     beginStep(RestoreStep::RefreshNewVolume);
     if (!volumes.refreshDisk(disk.number, &failure.english, &reporter, &failure.display) ||
-        !volumes.volumePathBelongsToDisk(volumeName, disk.number, &failure.english, &failure.display)) {
+        !volumes.confirmVolumeOnDisk(
+            volumeName, disk.number, RefreshedVolumeTimeoutMs, &failure.english, &failure.display)) {
         return failOperation(restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "verify the new volume")));
     }
 

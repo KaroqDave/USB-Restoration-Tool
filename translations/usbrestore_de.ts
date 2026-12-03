@@ -224,6 +224,10 @@
         <translation>Die Änderungen auf %1 konnten nicht gespeichert werden</translation>
     </message>
     <message>
+        <source>Could not clear the read cache for %1</source>
+        <translation>Der Lesecache für %1 konnte nicht geleert werden</translation>
+    </message>
+    <message>
         <source>%1 is not open, so its partition table could not be re-read.</source>
         <translation>%1 ist nicht geöffnet. Die Partitionstabelle konnte daher nicht neu eingelesen werden.</translation>
     </message>
@@ -492,10 +496,6 @@ Ziehen Sie das Laufwerk ab, stecken Sie es wieder ein und starten Sie die Wieder
         <translation>Alte Signaturen auf Datenträger %1 konnten nicht gelöscht werden: %2 Starten Sie die Anwendung neu und versuchen Sie es erneut.</translation>
     </message>
     <message>
-        <source>seek to the write position</source>
-        <translation>die Schreibposition ansteuern</translation>
-    </message>
-    <message>
         <source>Could not clear old signatures on disk %1</source>
         <translation>Alte Signaturen auf Datenträger %1 konnten nicht gelöscht werden</translation>
     </message>
@@ -540,8 +540,8 @@ Ziehen Sie das Laufwerk ab, stecken Sie es wieder ein und starten Sie die Wieder
         <translation>Das wiederhergestellte Volume konnte nicht unter %1 eingebunden werden</translation>
     </message>
     <message>
-        <source>Could not reopen the restored volume</source>
-        <translation>Das wiederhergestellte Volume konnte nicht erneut geöffnet werden</translation>
+        <source>Could not verify which disk holds the restored volume</source>
+        <translation>Es konnte nicht geprüft werden, auf welchem Datenträger sich das wiederhergestellte Volume befindet</translation>
     </message>
     <message>
         <source>The restored volume no longer belongs to disk %1.</source>
@@ -851,6 +851,38 @@ Details: %1</translation>
         <source>%1 failed with return value %2. %3</source>
         <translation>%1 ist mit dem Rückgabewert %2 fehlgeschlagen. %3</translation>
     </message>
+    <message>
+        <source>Checking that the drive holds what it reports</source>
+        <translation>Prüfen, ob das Laufwerk so viel speichert, wie es angibt</translation>
+    </message>
+    <message>
+        <source>%1 is not open, so nothing could be read from it.</source>
+        <translation>%1 ist nicht geöffnet und konnte daher nicht gelesen werden.</translation>
+    </message>
+    <message>
+        <source>Could not read from %1</source>
+        <translation>Von %1 konnte nicht gelesen werden</translation>
+    </message>
+    <message>
+        <source>reserve memory for the capacity check</source>
+        <translation>Speicher für die Kapazitätsprüfung reservieren</translation>
+    </message>
+    <message>
+        <source>Could not %1 disk %2 at byte %3</source>
+        <translation>Bei Byte %3 von Datenträger %2 konnte folgende Aktion nicht ausgeführt werden: %1</translation>
+    </message>
+    <message>
+        <source>write the capacity check to</source>
+        <translation>die Kapazitätsprüfung schreiben</translation>
+    </message>
+    <message>
+        <source>flush the capacity check to</source>
+        <translation>die Kapazitätsprüfung auf das Laufwerk übertragen</translation>
+    </message>
+    <message>
+        <source>read the capacity check from</source>
+        <translation>die Kapazitätsprüfung zurücklesen</translation>
+    </message>
 </context>
 <context>
     <name>usbrestore::Core</name>
@@ -1065,6 +1097,30 @@ Meldung des Hilfsprogramms: %1</translation>
     <message>
         <source>USB Restoration Tool is version %1, but its restore helper is from %2, so the two disagree about how a restore proceeds. This usually means a partly upgraded installation. Reinstall the application so both come from the same release.</source>
         <translation>USB Restoration Tool hat Version %1, sein Hilfsprogramm zur Wiederherstellung stammt jedoch aus %2. Die Abläufe stimmen daher nicht überein. Meist wurde die Installation nur teilweise aktualisiert. Installieren Sie die Anwendung neu, damit beide aus derselben Veröffentlichung stammen.</translation>
+    </message>
+    <message>
+        <source>Enter a volume label.</source>
+        <translation>Geben Sie einen Volume-Namen ein.</translation>
+    </message>
+    <message>
+        <source>%1 volume labels can be at most %2 characters.</source>
+        <translation>Volume-Namen für %1 dürfen höchstens %2 Zeichen lang sein.</translation>
+    </message>
+    <message>
+        <source>Use only letters A to Z, digits, spaces, hyphens and underscores. Do not start with a hyphen or start or end with a space.</source>
+        <translation>Verwenden Sie nur die Buchstaben A bis Z, Ziffern, Leerzeichen, Bindestriche und Unterstriche. Der Name darf nicht mit einem Bindestrich beginnen und nicht mit einem Leerzeichen beginnen oder enden.</translation>
+    </message>
+    <message>
+        <source>%1 reports %2, but data written to it does not read back. The drive is counterfeit or failing. The restore stopped during the capacity check, and the drive&apos;s earlier contents are no longer intact. Return or replace the drive.</source>
+        <translation>%1 meldet %2, aber geschriebene Daten lassen sich nicht zurücklesen. Das Laufwerk ist gefälscht oder defekt. Die Wiederherstellung wurde während der Kapazitätsprüfung beendet. Der bisherige Inhalt des Laufwerks ist nicht mehr vollständig. Geben Sie das Laufwerk zurück oder ersetzen Sie es.</translation>
+    </message>
+    <message>
+        <source>%1 reports %2, but the samples suggest only about %3 is usable. The drive may be counterfeit or failing. The restore stopped during the capacity check, and the drive&apos;s earlier contents are no longer intact. Return or replace the drive.</source>
+        <translation>%1 meldet %2, aber die Stichproben deuten darauf hin, dass nur etwa %3 nutzbar sind. Das Laufwerk ist möglicherweise gefälscht oder defekt. Die Wiederherstellung wurde während der Kapazitätsprüfung beendet. Der bisherige Inhalt des Laufwerks ist nicht mehr vollständig. Geben Sie das Laufwerk zurück oder ersetzen Sie es.</translation>
+    </message>
+    <message>
+        <source>%1 reports %2, but stopped working at about %3 during the capacity check. Counterfeit drives often fail like this past their real size; the drive may also be failing. The restore stopped during the capacity check, and the drive&apos;s earlier contents are no longer intact. Return or replace the drive. Details: %4</source>
+        <translation>%1 meldet %2, hat aber während der Kapazitätsprüfung bei etwa %3 versagt. Gefälschte Laufwerke versagen oft so jenseits ihrer tatsächlichen Größe; das Laufwerk kann auch defekt sein. Die Wiederherstellung wurde während der Kapazitätsprüfung beendet; der bisherige Inhalt des Laufwerks ist nicht mehr vollständig. Geben Sie das Laufwerk zurück oder ersetzen Sie es. Details: %4</translation>
     </message>
 </context>
 <context>
@@ -1375,30 +1431,6 @@ Volume-Namen: %6</translation>
         <translation>USB Restoration Tool %1</translation>
     </message>
     <message>
-        <source>A fresh start for your USB drive.
-
-Created by %1
-
-Restores a USB drive written by an ISO writer, Linux installer, or boot media tool to one GPT or MBR partition labelled USB. Choose exFAT, FAT32, or NTFS; Linux can also format ext4.
-
-Confirmation, progress and the result stay in one window. Nothing is erased until you tick the acknowledgement and confirm.
-
-Only USB disks are listed, and boot, system, offline, and read-only disks are refused.
-
-Published builds are a Windows portable package, a Debian package, a Fedora RPM, and a Linux AppImage.</source>
-        <translation>Ein Neuanfang für Ihr USB-Laufwerk.
-
-Entwickelt von %1
-
-Stellt ein USB-Laufwerk nach dem Beschreiben durch ein ISO-Programm, ein Linux-Installationsprogramm oder ein Tool für Startmedien wieder her. Erstellt eine GPT- oder MBR-Partition mit dem Namen USB. Wählen Sie exFAT, FAT32 oder NTFS; unter Linux ist auch ext4 verfügbar.
-
-Bestätigung, Fortschritt und Ergebnis bleiben in einem Fenster. Es wird erst gelöscht, wenn Sie das Kontrollkästchen aktivieren und bestätigen.
-
-Nur USB-Laufwerke werden angezeigt. Boot-, System-, Offline- und schreibgeschützte Laufwerke werden abgelehnt.
-
-Verfügbar als portables Windows-Paket, Debian-Paket, Fedora-RPM und Linux-AppImage.</translation>
-    </message>
-    <message>
         <source>Open GitHub</source>
         <translation>GitHub öffnen</translation>
     </message>
@@ -1421,6 +1453,50 @@ Verfügbar als portables Windows-Paket, Debian-Paket, Fedora-RPM und Linux-AppIm
     <message>
         <source>A restore is still running. Wait for it to finish before closing. The disk has not been changed yet, but closing now would stop the restore.</source>
         <translation>Eine Wiederherstellung läuft noch. Warten Sie vor dem Schließen, bis sie abgeschlossen ist. Das Laufwerk wurde noch nicht verändert, aber das Schließen würde die Wiederherstellung abbrechen.</translation>
+    </message>
+    <message>
+        <source>No USB disks detected. Plug the drive in and it will appear here.</source>
+        <translation>Keine USB-Laufwerke erkannt. Schließen Sie das Laufwerk an, dann erscheint es hier.</translation>
+    </message>
+    <message>
+        <source>This volume label cannot be used.</source>
+        <translation>Dieser Volume-Name kann nicht verwendet werden.</translation>
+    </message>
+    <message>
+        <source>Volume label</source>
+        <translation>Volume-Name</translation>
+    </message>
+    <message>
+        <source>This is a preview build (%1). Test it only on drives whose contents do not matter.
+
+</source>
+        <translation>Dies ist eine Vorabversion (%1). Testen Sie sie nur mit Laufwerken, deren Inhalt keine Rolle spielt.
+
+</translation>
+    </message>
+    <message>
+        <source>A fresh start for your USB drive.
+
+Created by %1
+
+Restores a USB drive written by an ISO writer, Linux installer, or boot media tool to one GPT or MBR partition with a label you choose. Choose exFAT, FAT32, or NTFS; Linux can also format ext4.
+
+Confirmation, progress and the result stay in one window. Nothing is erased until you tick the acknowledgement and confirm.
+
+Only USB disks are listed, and boot, system, offline, and read-only disks are refused.
+
+Published builds are a Windows portable package, a Debian package, a Fedora RPM, and a Linux AppImage.</source>
+        <translation>Ein Neuanfang für Ihr USB-Laufwerk.
+
+Entwickelt von %1
+
+Stellt ein USB-Laufwerk nach dem Beschreiben durch ein ISO-Programm, ein Linux-Installationsprogramm oder ein Tool für Startmedien wieder her. Erstellt eine GPT- oder MBR-Partition mit einem Namen Ihrer Wahl. Wählen Sie exFAT, FAT32 oder NTFS; unter Linux ist auch ext4 verfügbar.
+
+Bestätigung, Fortschritt und Ergebnis bleiben in einem Fenster. Es wird erst gelöscht, wenn Sie das Kontrollkästchen aktivieren und bestätigen.
+
+Nur USB-Laufwerke werden angezeigt. Boot-, System-, Offline- und schreibgeschützte Laufwerke werden abgelehnt.
+
+Verfügbar als portables Windows-Paket, Debian-Paket, Fedora-RPM und Linux-AppImage.</translation>
     </message>
 </context>
 <context>
@@ -1692,6 +1768,10 @@ unwiderruflich gelöscht werden.</translation>
     <message>
         <source>Restore cancelled</source>
         <translation>Wiederherstellung abgebrochen</translation>
+    </message>
+    <message>
+        <source>Check the real capacity</source>
+        <translation>Tatsächliche Kapazität prüfen</translation>
     </message>
 </context>
 <context>

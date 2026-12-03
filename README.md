@@ -6,10 +6,12 @@
 
 [![Build](https://github.com/KaroqDave/USB-Restoration-Tool/actions/workflows/build.yml/badge.svg)](https://github.com/KaroqDave/USB-Restoration-Tool/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/KaroqDave/USB-Restoration-Tool?label=release)](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest)
+[![Nightly build](https://img.shields.io/badge/nightly-download-6b7280)](https://github.com/KaroqDave/USB-Restoration-Tool/releases/tag/nightly)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-087f70)](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-087f70)](LICENSE)
 
-Restore an ISO-written or unusable USB drive to one partition labelled `USB`.
+Restore an ISO-written or unusable USB drive to one partition with a label you
+choose (`USB` by default).
 Choose **GPT or MBR** and **exFAT, FAT32 or NTFS**. Linux also supports **ext4**.
 
 Built with Qt 6 for Windows and Linux. Tested across multiple devices and systems.
@@ -17,6 +19,17 @@ Built with Qt 6 for Windows and Linux. Tested across multiple devices and system
 > **Restoring erases every partition and file on the selected drive.** Check the
 > model and capacity before confirming. Only USB disks are eligible; system,
 > protected and read-only disks are refused.
+
+> [!TIP]
+> **New in 2.0**
+>
+> - **Counterfeit-drive check.** The restore stops if sampled writes fail to
+>   read back. The app estimates usable capacity when the samples support it.
+> - **Automatic drive detection.** The list updates by itself when a USB drive is
+>   plugged in or removed.
+> - **Your own volume label.** Name the new volume instead of always `USB`.
+>
+> Details are in [What's New in 2.0.0](#whats-new-in-200).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/app-dark.png">
@@ -45,17 +58,27 @@ animation are illustrative.
 
 ## Download and run
 
-Get a build from [Releases](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest).
+| Build | What it is | Download |
+| --- | --- | --- |
+| **Stable** | The latest full release. Use this one. | [Latest release](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest) |
+| **Nightly** | A test build published after a successful build triggered by a push to `main`. | [Nightly build](https://github.com/KaroqDave/USB-Restoration-Tool/releases/tag/nightly) |
+| **Previews** | Test builds published after successful runs triggered by open pull requests from this repository. Each is titled "Preview of pull request #N". | [All releases and pre-releases](https://github.com/KaroqDave/USB-Restoration-Tool/releases) |
+
+Nightly and preview builds are marked **Pre-release** and show their build label
+beside the version, such as "v2.0.0 · nightly build 42". Use them only on drives
+whose contents do not matter. Each ships the same files as a release, with a
+`.sha256` beside each one.
 
 ### Windows
 
 1. Download and extract `USB-Restoration-Tool-<version>.zip`.
 2. Run `usb-restoration-tool.exe` and approve the Administrator prompt.
 
-Keep the bundled DLLs and plugin folders beside the executable. Check the
-download against `USB-Restoration-Tool-<version>.zip.sha256` with
-`Get-FileHash USB-Restoration-Tool-<version>.zip`; `SHA256SUMS.txt` inside the
-archive covers each bundled file. Unsigned builds may show a SmartScreen warning.
+Keep the bundled DLLs and plugin folders beside the executable. Starting with
+2.0.0, compare the ZIP's SHA-256 hash against the accompanying `.zip.sha256`
+file. In PowerShell, run `Get-FileHash` with the path to the downloaded ZIP.
+`SHA256SUMS.txt` inside the archive covers the bundled files, including in
+1.9.5. Unsigned builds may show a SmartScreen warning.
 If runtime DLLs are missing, install the
 [Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
@@ -114,19 +137,31 @@ sudo ./squashfs-root/AppRun
 
 ## Restore a drive
 
-1. Connect the USB drive and select it in the app.
+1. Connect the USB drive and select it in the app. **New in 2.0:** drives appear
+   and disappear from the list as they are plugged in and removed; **Refresh**
+   scans again on demand.
 2. Check its model, capacity and listed volumes.
-3. Choose the partition style and filesystem. GPT and exFAT are the defaults.
+3. Choose the partition style, filesystem and volume label (**new in 2.0**). GPT,
+   exFAT and `USB` are the defaults. Labels use letters A to Z, digits, spaces, `-` and `_`, up
+   to 11 characters for exFAT and FAT32, 16 for ext4 and 32 for NTFS. FAT32
+   labels are written in upper case.
 4. Select **Restore USB**, read the summary, tick the acknowledgement and confirm.
 
 The header cycles **Language: Auto**, **English**, and **German**; the choice is
 saved, and Auto uses German or English when that is the system language.
 
+**New in 2.0:** every restore checks the drive's reported capacity before
+creating the final partition. It writes and reads back under 35 MiB spread
+across the drive. A readback mismatch, or a drive that stops working part way
+through, stops the restore; the message gives a capacity estimate when the
+samples support one. Use a full write-and-verify
+test to check the entire drive.
+
 **Cancel** stops the restore before destructive work begins. Existing volumes may
 need remounting or drive-letter reassignment. Once destructive work starts, leave
 the drive connected until the operation finishes.
 
-The result is one volume labelled `USB`. Windows assigns a drive letter; Linux
+The result is one volume with the chosen label. Windows assigns a drive letter; Linux
 leaves mounting to the desktop.
 
 ## Troubleshooting
@@ -139,7 +174,28 @@ it has been silent and guidance for the current stage.
 `usb-restoration-tool.log`, stored beside the executable or in per-user
 application data when that directory is not writable.
 
-## What's New in 1.9.5
+## What's New in 2.0.0
+
+- **Check for counterfeit drives.** The app writes and reads back under
+  35 MiB spread across the drive before creating the final partition. On
+  Windows, the check follows removal of the old partitions. A readback
+  mismatch, or a drive that stops working part way through, stops the
+  restore. The app estimates usable capacity when the
+  samples support it.
+- **The drive list keeps itself up to date.** Plugging in or removing a USB
+  drive rescans on its own, and on Linux so does mounting or unmounting one.
+  The selected drive stays selected; if it is unplugged, nothing is selected
+  instead of another drive.
+- **Choose the volume label.** `USB` stays the default. Labels can be up to 11
+  characters for exFAT and FAT32, 16 for ext4 and 32 for NTFS; FAT32 labels
+  are written in upper case.
+- More dependable on slow drives: Linux waits for the new partition to settle
+  instead of checking it once, and Windows retries when it gives the new
+  volume a drive letter at the same moment the restore does.
+- The restore helper protocol is now version 6. Upgrade the installed app and
+  helper together.
+
+### Previously, in 1.9.5
 
 - The window stays responsive while drives are scanned, at startup and on
   Refresh. Restore and Refresh wait for the scan, and the status says
@@ -151,18 +207,6 @@ application data when that directory is not writable.
   "2.00 TB" instead of "2 TiB".
 - Most of this release is internal cleanup. The safety checks, restore steps and
   helper protocol are unchanged. Upgrade the installed app and helper together.
-
-### Previously, in 1.9.0
-
-- German covers the windows, privilege dialog, restore steps, and refusals. The
-  header cycles **Language: Auto**, **English**, and **German**; the saved choice
-  is not applied while a restore is running.
-- German sizes and durations use a decimal comma. The activity log and log file
-  stay English.
-- An installed Linux build passes that language to the helper. Upgrade the
-  application and helper together. Linux requirements are unchanged.
-- If the German catalog cannot load, the interface stays English and the
-  application still opens.
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 

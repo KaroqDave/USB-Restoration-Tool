@@ -24,6 +24,7 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
 #include <QMessageBox>
@@ -40,9 +41,13 @@
 #include <QVBoxLayout>
 
 #include <memory>
+#include <optional>
 
 #ifndef USBRESTORE_APP_VERSION
 #define USBRESTORE_APP_VERSION "0.0.0-dev"
+#endif
+#ifndef USBRESTORE_BUILD_LABEL
+#define USBRESTORE_BUILD_LABEL ""
 #endif
 
 namespace usbrestore {
@@ -52,8 +57,17 @@ namespace {
 constexpr auto AppAuthor = "KaroqDave";
 constexpr auto AppProfileUrl = "https://github.com/KaroqDave/USB-Restoration-Tool";
 
-// Named once so the plan shown to the user and the label written cannot drift apart.
-const QString RestoreVolumeLabel = QStringLiteral("USB");
+// One plug raises a burst of device events; the rescan waits this long after the last.
+constexpr int DeviceChangeSettleMs = 750;
+
+// A preview build says so wherever the version appears, so a test result is never mistaken
+// for a release's.
+QString displayVersion()
+{
+    const QString label = QString::fromLatin1(USBRESTORE_BUILD_LABEL);
+    const QString version = QStringLiteral("v%1").arg(QString::fromLatin1(USBRESTORE_APP_VERSION));
+    return label.isEmpty() ? version : QStringLiteral("%1 · %2").arg(version, label);
+}
 
 // Small enough to sit comfortably on a laptop screen.
 constexpr int MinimumWindowWidth = 780;
@@ -173,6 +187,12 @@ MainWindow::MainWindow(DiskService &service, Theme initialTheme, Translations *t
         appendLog(QStringLiteral("The application folder is not writable, so the log is being kept at %1")
                       .arg(m_logger.path()));
     }
+    m_rescanTimer = new QTimer(this);
+    m_rescanTimer->setSingleShot(true);
+    m_rescanTimer->setInterval(DeviceChangeSettleMs);
+    connect(m_rescanTimer, &QTimer::timeout, this, &MainWindow::rescanAfterDeviceChange);
+    m_deviceWatch = m_service.watchDevices([this]() { m_rescanTimer->start(); });
+
     applyTranslatedText();
     refreshDisks();
 }
@@ -263,7 +283,7 @@ QLayout *MainWindow::buildHeaderLayout()
     auto *utilities = new QVBoxLayout;
     utilities->setSpacing(6);
     auto *metadata = new QHBoxLayout;
-    auto *version = new QLabel(QStringLiteral("v%1").arg(QString::fromLatin1(USBRESTORE_APP_VERSION)));
+    auto *version = new QLabel(displayVersion());
     version->setObjectName(QStringLiteral("version"));
     metadata->addStretch();
     metadata->addWidget(version);
@@ -285,11 +305,13 @@ QWidget *MainWindow::buildDiskSection()
     layout->setVerticalSpacing(10);
 
     m_diskList = new QListWidget;
+    m_diskList->setObjectName(QStringLiteral("diskList"));
     m_diskList->setMinimumHeight(156);
     m_diskList->setSelectionMode(QAbstractItemView::SingleSelection);
-    connect(m_diskList, &QListWidget::currentRowChanged, this, &MainWindow::onSelectionChanged);
+    connect(m_diskList, &QListWidget::itemSelectionChanged, this, &MainWindow::onSelectionChanged);
 
     m_diskCount = footnoteLabel();
+    m_diskCount->setObjectName(QStringLiteral("diskCount"));
 
     m_refreshButton = styledButton("secondary");
     m_refreshButton->setObjectName(QStringLiteral("refreshDisks"));
@@ -337,6 +359,7 @@ QWidget *MainWindow::buildRestoreSection()
     connect(m_styleCombo, &QComboBox::currentIndexChanged, this, &MainWindow::updateRestoreState);
 
     m_fileSystemCombo = new QComboBox;
+    m_fileSystemCombo->setObjectName(QStringLiteral("fileSystem"));
     m_fileSystemCombo->setCursor(Qt::PointingHandCursor);
     for (const FileSystemType type : m_service.supportedFileSystems()) {
         m_fileSystemCombo->addItem(QString(), static_cast<int>(type));
@@ -344,7 +367,13 @@ QWidget *MainWindow::buildRestoreSection()
     styleComboPopup(m_fileSystemCombo);
     connect(m_fileSystemCombo, &QComboBox::currentIndexChanged, this, &MainWindow::updateRestoreState);
 
+    m_volumeLabelEdit = new QLineEdit(defaultVolumeLabel());
+    m_volumeLabelEdit->setObjectName(QStringLiteral("volumeLabel"));
+    m_volumeLabelEdit->setMaxLength(maxVolumeLabelLength(FileSystemType::Ntfs));
+    connect(m_volumeLabelEdit, &QLineEdit::textChanged, this, &MainWindow::updateRestoreState);
+
     m_planLabel = footnoteLabel();
+    m_planLabel->setObjectName(QStringLiteral("restorePlan"));
 
     m_statusLabel = new QLabel;
     m_statusLabel->setObjectName(QStringLiteral("statusBadge"));
@@ -361,16 +390,20 @@ QWidget *MainWindow::buildRestoreSection()
 
     m_partitionLabel = fieldLabel();
     m_filesystemLabel = fieldLabel();
+    m_volumeLabelCaption = fieldLabel();
+    m_volumeLabelCaption->setBuddy(m_volumeLabelEdit);
     layout->addWidget(m_partitionLabel, 0, 0);
     layout->addWidget(m_styleCombo, 1, 0);
     layout->addWidget(m_filesystemLabel, 2, 0);
     layout->addWidget(m_fileSystemCombo, 3, 0);
-    layout->addWidget(m_planLabel, 4, 0);
-    layout->setRowMinimumHeight(5, 6);
-    layout->addWidget(m_statusLabel, 6, 0);
-    layout->addWidget(m_detailLabel, 7, 0);
-    layout->setRowStretch(8, 1);
-    layout->addWidget(m_restoreButton, 9, 0);
+    layout->addWidget(m_volumeLabelCaption, 4, 0);
+    layout->addWidget(m_volumeLabelEdit, 5, 0);
+    layout->addWidget(m_planLabel, 6, 0);
+    layout->setRowMinimumHeight(7, 6);
+    layout->addWidget(m_statusLabel, 8, 0);
+    layout->addWidget(m_detailLabel, 9, 0);
+    layout->setRowStretch(10, 1);
+    layout->addWidget(m_restoreButton, 11, 0);
     return m_restoreCard;
 }
 
@@ -479,8 +512,16 @@ FileSystemType MainWindow::selectedFileSystem() const
     return isKnownFileSystem(type) ? type : FileSystemType::ExFat;
 }
 
+// Normalized, so the plan, the confirmation and the formatter all show what will be written.
+QString MainWindow::selectedVolumeLabel() const
+{
+    const QString typed = m_volumeLabelEdit ? m_volumeLabelEdit->text() : defaultVolumeLabel();
+    return normalizedVolumeLabel(typed, selectedFileSystem());
+}
+
 MainWindow::~MainWindow()
 {
+    m_deviceWatch.reset();
     // The scan reads through m_service; it must not outlive the window that started it.
     if (m_scanThread) {
         m_scanThread->wait();
@@ -494,6 +535,7 @@ void MainWindow::refreshDisks()
     }
 
     m_scanning = true;
+    m_rescanPending = false;
     m_refreshButton->setEnabled(false);
     m_diskList->setEnabled(false);
     updateRestoreState();
@@ -518,21 +560,57 @@ void MainWindow::refreshDisks()
     thread->start();
 }
 
+void MainWindow::rescanAfterDeviceChange()
+{
+    if (m_restoreRunning || m_scanning || (m_restoreDialog && m_restoreDialog->isVisible())) {
+        m_rescanPending = true;
+        return;
+    }
+    m_logger.log(QStringLiteral("A disk or mount changed; scanning again"));
+    refreshDisks();
+}
+
 void MainWindow::applyScan(QVector<DiskInfo> disks, const RestoreMessage &error, const RestoreGuard &guard)
 {
     m_scanning = false;
     m_refreshButton->setEnabled(!m_restoreRunning);
     m_diskList->setEnabled(!m_restoreRunning);
 
+    std::optional<DiskInfo> previous = m_selectionHeldThroughScanError;
+    if (const DiskInfo *selected = selectedDisk()) {
+        previous = *selected;
+    }
+    // A failed scan lists nothing, which says nothing about whether the selected drive is still there.
+    const bool scanFailed = !error.english.isEmpty();
+    m_selectionHeldThroughScanError = scanFailed ? previous : std::nullopt;
+
     const QSignalBlocker blocker(*m_diskList);
     m_guard = guard;
     m_scanError = error;
     m_disks = std::move(disks);
     renderDisks();
+
+    // Keep an empty selection after a drive disappears, even if another device event arrives later.
+    int row = m_autoSelectFirstDisk && !m_disks.isEmpty() ? 0 : -1;
+    if (previous && !scanFailed) {
+        for (int i = 0; i < m_disks.size(); ++i) {
+            if (isSameRestoreTarget(*previous, m_disks.at(i))) {
+                row = i;
+                break;
+            }
+        }
+        if (row < 0) {
+            m_logger.log(QStringLiteral("%1 is no longer attached; nothing is selected").arg(describeDisk(*previous)));
+        }
+    }
+    m_diskList->setCurrentRow(row);
     onSelectionChanged();
 
     if (!m_scanError.english.isEmpty()) {
         m_logger.log(QStringLiteral("Scan failed: %1").arg(m_scanError.english));
+    }
+    if (m_rescanPending) {
+        m_rescanTimer->start();
     }
     emit scanFinished();
 }
@@ -549,26 +627,34 @@ void MainWindow::renderDisks()
     }
 
     if (m_disks.isEmpty()) {
-        m_diskCount->setText(tr("No USB disks detected. Plug the drive in and select Refresh."));
+        m_diskCount->setText(
+            m_deviceWatch ? tr("No USB disks detected. Plug the drive in and it will appear here.")
+                          : tr("No USB disks detected. Plug the drive in and select Refresh."));
     } else {
         m_diskCount->setText(
             m_disks.size() == 1 ? tr("1 USB disk detected.") : tr("%1 USB disks detected.").arg(m_disks.size()));
-    }
-
-    if (!m_disks.isEmpty()) {
-        m_diskList->setCurrentRow(0);
     }
 }
 
 void MainWindow::onSelectionChanged()
 {
+    if (selectedDisk()) {
+        m_autoSelectFirstDisk = false;
+    }
     renderSelectedDisk();
     updateRestoreState();
 }
 
+int MainWindow::selectedDiskRow() const
+{
+    // Qt can give a row keyboard focus without selecting it.
+    const auto selectedItems = m_diskList->selectedItems();
+    return selectedItems.isEmpty() ? -1 : m_diskList->row(selectedItems.first());
+}
+
 const DiskInfo *MainWindow::selectedDisk() const
 {
-    const int row = m_diskList->currentRow();
+    const int row = selectedDiskRow();
     if (row < 0 || row >= m_disks.size()) {
         return nullptr;
     }
@@ -603,9 +689,9 @@ void MainWindow::updateRestoreState()
     if (m_restoreRunning) {
         return;
     }
+    // Device events start scans at any moment; disabling the settings would take the label field
+    // away mid-word. Only Restore waits for the scan.
     if (m_scanning) {
-        m_styleCombo->setEnabled(false);
-        m_fileSystemCombo->setEnabled(false);
         m_restoreButton->setEnabled(false);
         setStatus(StatusKind::Info, tr("Scanning for USB disks..."));
         return;
@@ -614,11 +700,12 @@ void MainWindow::updateRestoreState()
     const QString style = partitionStyleLabel(selectedPartitionStyle());
     const QString fileSystem = fileSystemTypeName(selectedFileSystem());
     m_planLabel->setText(tr("Erases all contents. Creates one %1 partition formatted %2, labelled %3.")
-                             .arg(style, fileSystem, RestoreVolumeLabel));
+                             .arg(style, fileSystem, selectedVolumeLabel()));
 
     if (!m_scanError.english.isEmpty()) {
         m_styleCombo->setEnabled(false);
         m_fileSystemCombo->setEnabled(false);
+        m_volumeLabelEdit->setEnabled(false);
         m_restoreButton->setEnabled(false);
         const QString detail = m_scanError.translated();
         setStatus(
@@ -630,6 +717,7 @@ void MainWindow::updateRestoreState()
     if (!disk) {
         m_styleCombo->setEnabled(false);
         m_fileSystemCombo->setEnabled(false);
+        m_volumeLabelEdit->setEnabled(false);
         m_restoreButton->setEnabled(false);
         setStatus(
             StatusKind::Info,
@@ -640,6 +728,7 @@ void MainWindow::updateRestoreState()
 
     m_styleCombo->setEnabled(true);
     m_fileSystemCombo->setEnabled(true);
+    m_volumeLabelEdit->setEnabled(true);
 
     QString reason;
     if (!isSafeRestoreTarget(*disk, m_guard, &reason, TextMode::Display)) {
@@ -652,6 +741,12 @@ void MainWindow::updateRestoreState()
         !m_service.canFormatFileSystem(selectedFileSystem(), *disk, nullptr, &reason)) {
         m_restoreButton->setEnabled(false);
         setStatus(StatusKind::Blocked, tr("This restore configuration cannot be used on this disk."), reason);
+        return;
+    }
+
+    if (!checkVolumeLabel(selectedVolumeLabel(), selectedFileSystem(), &reason, TextMode::Display)) {
+        m_restoreButton->setEnabled(false);
+        setStatus(StatusKind::Blocked, tr("This volume label cannot be used."), reason);
         return;
     }
 
@@ -693,8 +788,10 @@ void MainWindow::startRestore()
     const DiskInfo disk = *selected;
     const PartitionStyle style = selectedPartitionStyle();
     const FileSystemType fileSystem = selectedFileSystem();
+    const QString volumeLabel = selectedVolumeLabel();
     if (!canCreatePartitionLayout(style, disk, &reason, TextMode::Display) ||
-        !m_service.canFormatFileSystem(fileSystem, disk, nullptr, &reason)) {
+        !m_service.canFormatFileSystem(fileSystem, disk, nullptr, &reason) ||
+        !checkVolumeLabel(volumeLabel, fileSystem, &reason, TextMode::Display)) {
         QMessageBox::critical(this, tr("Restore refused"), reason);
         updateRestoreState();
         return;
@@ -704,7 +801,7 @@ void MainWindow::startRestore()
     request.disk = disk;
     request.style = style;
     request.fileSystem = fileSystem;
-    request.volumeLabel = RestoreVolumeLabel;
+    request.volumeLabel = volumeLabel;
     request.guard = m_guard;
     request.displayLanguage = m_translations ? m_translations->language() : Language::English;
 
@@ -713,6 +810,11 @@ void MainWindow::startRestore()
     connect(m_restoreDialog, &RestoreDialog::restoreConfirmed, this, [this, request]() { beginRestore(request); });
     connect(m_restoreDialog, &RestoreDialog::cancelRequested, this, &MainWindow::cancelRestore);
     connect(m_restoreDialog, &RestoreDialog::openLogRequested, this, &MainWindow::openLogFile);
+    connect(m_restoreDialog, &QDialog::finished, this, [this]() {
+        if (m_rescanPending) {
+            m_rescanTimer->start();
+        }
+    });
     m_restoreDialog->show();
 }
 
@@ -735,6 +837,7 @@ void MainWindow::beginRestore(const RestoreRequest &request)
                                  disk.mountPoints.join(QStringLiteral(", ")),
                                  disk.labels.join(QStringLiteral(", "))));
     m_restoreFileSystem = request.fileSystem;
+    m_restoreVolumeLabel = request.volumeLabel;
 
     setRunning(true);
     setStatus(StatusKind::Running, tr("Restoring %1...").arg(disk.displayId));
@@ -862,7 +965,7 @@ void MainWindow::onRestoreCancelled()
 void MainWindow::onRestoreFinished(const QString &location)
 {
     const QString summary = tr("The disk is now one %1 volume labelled %2 at %3.")
-                                .arg(fileSystemTypeName(m_restoreFileSystem), RestoreVolumeLabel, location);
+                                .arg(fileSystemTypeName(m_restoreFileSystem), m_restoreVolumeLabel, location);
     if (m_restoreDialog) {
         m_restoreDialog->finishSuccess(summary);
     }
@@ -888,6 +991,7 @@ void MainWindow::setRunning(bool running)
     m_languageButton->setEnabled(!running);
     m_styleCombo->setEnabled(!running && selectedDisk() != nullptr);
     m_fileSystemCombo->setEnabled(!running && selectedDisk() != nullptr);
+    m_volumeLabelEdit->setEnabled(!running && selectedDisk() != nullptr);
 
     m_restoreButton->setEnabled(!running);
 
@@ -945,10 +1049,10 @@ void MainWindow::retranslateUi()
 
     applyTranslatedText();
 
-    // Rebuilding the list passes through row 0, which is not a selection to act on.
+    // Rebuilding the list clears the selection, which is not a change to act on.
     {
         const QSignalBlocker blocker(*m_diskList);
-        const int row = m_diskList->currentRow();
+        const int row = selectedDiskRow();
         renderDisks();
         if (row >= 0 && row < m_diskList->count()) {
             m_diskList->setCurrentRow(row);
@@ -995,6 +1099,7 @@ void MainWindow::applyTranslatedText()
     m_restoreCard->setTitle(tr("02 / Set up your restore"));
     m_partitionLabel->setText(tr("Partition layout"));
     m_filesystemLabel->setText(tr("Filesystem"));
+    m_volumeLabelCaption->setText(tr("Volume label"));
     {
         const QSignalBlocker styleBlocker(m_styleCombo);
         const int gpt = m_styleCombo->findData(static_cast<int>(PartitionStyle::Gpt));
@@ -1019,6 +1124,7 @@ void MainWindow::applyTranslatedText()
         }
     }
     m_fileSystemCombo->setAccessibleName(tr("Filesystem"));
+    m_volumeLabelEdit->setAccessibleName(tr("Volume label"));
     m_fileSystemCombo->setToolTip(
         tr("exFAT (recommended) works on Windows, Linux and macOS.\n"
            "FAT32 is for older devices; files cannot be larger than 4 GB.\n"
@@ -1129,18 +1235,25 @@ void MainWindow::showAbout()
     about.setWindowTitle(tr("About USB Restoration Tool"));
     about.setIconPixmap(QIcon(QStringLiteral(":/icons/app.svg")).pixmap(QSize(64, 64), devicePixelRatioF()));
     about.setText(tr("USB Restoration Tool %1").arg(QString::fromLatin1(USBRESTORE_APP_VERSION)));
-    about.setInformativeText(tr("A fresh start for your USB drive.\n\n"
-                                "Created by %1\n\n"
-                                "Restores a USB drive written by an ISO writer, Linux installer, or boot "
-                                "media tool to one GPT or MBR partition labelled USB. Choose exFAT, "
-                                "FAT32, or NTFS; Linux can also format ext4.\n\n"
-                                "Confirmation, progress and the result stay in one window. Nothing is "
-                                "erased until you tick the acknowledgement and confirm.\n\n"
-                                "Only USB disks are listed, and boot, system, offline, and read-only "
-                                "disks are refused.\n\n"
-                                "Published builds are a Windows portable package, a Debian package, a "
-                                "Fedora RPM, and a Linux AppImage.")
-                                 .arg(QString::fromLatin1(AppAuthor)));
+    const QString buildLabel = QString::fromLatin1(USBRESTORE_BUILD_LABEL);
+    const QString previewNote = buildLabel.isEmpty()
+                                    ? QString()
+                                    : tr("This is a preview build (%1). Test it only on drives whose contents do not "
+                                         "matter.\n\n")
+                                          .arg(buildLabel);
+    about.setInformativeText(
+        previewNote + tr("A fresh start for your USB drive.\n\n"
+                         "Created by %1\n\n"
+                         "Restores a USB drive written by an ISO writer, Linux installer, or boot "
+                         "media tool to one GPT or MBR partition with a label you choose. Choose exFAT, "
+                         "FAT32, or NTFS; Linux can also format ext4.\n\n"
+                         "Confirmation, progress and the result stay in one window. Nothing is "
+                         "erased until you tick the acknowledgement and confirm.\n\n"
+                         "Only USB disks are listed, and boot, system, offline, and read-only "
+                         "disks are refused.\n\n"
+                         "Published builds are a Windows portable package, a Debian package, a "
+                         "Fedora RPM, and a Linux AppImage.")
+                          .arg(QString::fromLatin1(AppAuthor)));
     about.setStandardButtons(QMessageBox::Ok);
     QPushButton *githubButton = about.addButton(tr("Open GitHub"), QMessageBox::ActionRole);
     about.exec();
