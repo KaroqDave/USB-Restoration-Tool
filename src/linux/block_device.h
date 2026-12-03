@@ -17,6 +17,9 @@ namespace usbrestore {
 // holding the drive, so it names the device, says what went wrong, and what to do next.
 RestoreMessage deviceErrorMessage(const RestoreMessage &context, int errorNumber);
 
+// Errors the drive itself returns, as opposed to the device being held, refused or gone.
+bool isMediaErrorNumber(int errorNumber);
+
 // The Linux counterpart of RawDisk.
 class BlockDevice {
   public:
@@ -72,6 +75,9 @@ class BlockDevice {
         QString *displayError = nullptr,
         CacheInvalidation cacheInvalidation = CacheInvalidation::BestEffort);
 
+    // errno of the last failed writeAt() or readAt(), 0 after a success; a stalled write counts as EIO.
+    int lastIoErrorNumber() const { return m_lastIoError; }
+
     bool readAt(
         std::uint64_t offset,
         qsizetype bytes,
@@ -87,6 +93,7 @@ class BlockDevice {
 
     QString m_devicePath;
     int m_fd = -1;
+    mutable int m_lastIoError = 0;
 };
 
 // Exposed so tests can check that loop-mapping errors do not blame the USB drive.

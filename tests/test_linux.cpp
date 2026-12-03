@@ -446,6 +446,17 @@ class LinuxTests : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(changes > 0, 5000);
     }
 
+    // An unplugged or busy drive must not be called counterfeit; only errors the drive returns are.
+    void tellsMediaErrorsFromAMissingOrHeldDevice()
+    {
+        for (const int code : {EIO, ENOSPC, EREMOTEIO, ENODATA}) {
+            QVERIFY2(isMediaErrorNumber(code), qPrintable(QString::number(code)));
+        }
+        for (const int code : {0, ENODEV, ENXIO, EBUSY, EACCES, EPERM, EROFS, EBADF, EINVAL}) {
+            QVERIFY2(!isMediaErrorNumber(code), qPrintable(QString::number(code)));
+        }
+    }
+
     void refusesToVerifyCapacityWhenTheReadCacheCannotBeCleared()
     {
         QTemporaryDir dir;

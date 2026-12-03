@@ -32,6 +32,19 @@ constexpr std::uint64_t WriteChunkBytes = 4ull * 1024ull * 1024ull;
 
 } // namespace
 
+bool isMediaErrorNumber(int errorNumber)
+{
+    switch (errorNumber) {
+    case EIO:
+    case ENOSPC:
+    case EREMOTEIO:
+    case ENODATA:
+        return true;
+    default:
+        return false;
+    }
+}
+
 RestoreMessage deviceErrorMessage(const RestoreMessage &context, int errorNumber)
 {
     // strerror() is a code the user cannot act on; these are the cases that
@@ -367,6 +380,7 @@ bool BlockDevice::writeAt(std::uint64_t offset, const QByteArray &data, QString 
                 continue;
             }
             const int errorNumber = errno;
+            m_lastIoError = errorNumber;
             setRestoreError(
                 error,
                 displayError,
@@ -376,6 +390,7 @@ bool BlockDevice::writeAt(std::uint64_t offset, const QByteArray &data, QString 
             return false;
         }
         if (result == 0) {
+            m_lastIoError = EIO;
             setRestoreError(
                 error,
                 displayError,
@@ -388,6 +403,7 @@ bool BlockDevice::writeAt(std::uint64_t offset, const QByteArray &data, QString 
         }
         written += result;
     }
+    m_lastIoError = 0;
     return true;
 }
 
@@ -448,6 +464,7 @@ bool BlockDevice::readAt(
         }
         if (result <= 0) {
             const int errorNumber = result < 0 ? errno : EIO;
+            m_lastIoError = errorNumber;
             setRestoreError(
                 error,
                 displayError,
@@ -459,6 +476,7 @@ bool BlockDevice::readAt(
         done += result;
     }
     *data = buffer;
+    m_lastIoError = 0;
     return true;
 }
 

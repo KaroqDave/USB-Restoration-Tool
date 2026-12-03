@@ -126,6 +126,24 @@ bool readStorageDeviceDescriptor(HANDLE handle, QByteArray *buffer)
 
 } // namespace
 
+bool isMediaErrorCode(DWORD code)
+{
+    switch (code) {
+    case ERROR_IO_DEVICE:
+    case ERROR_CRC:
+    case ERROR_SECTOR_NOT_FOUND:
+    case ERROR_SEEK:
+    case ERROR_WRITE_FAULT:
+    case ERROR_READ_FAULT:
+    case ERROR_GEN_FAILURE:
+    case ERROR_DEVICE_HARDWARE_ERROR:
+    case ERROR_DISK_OPERATION_FAILED:
+        return true;
+    default:
+        return false;
+    }
+}
+
 DWORD RawWriteRetry::write(
     const std::function<DWORD(DWORD *)> &attempt, const std::function<void()> &wait, DWORD *written)
 {
@@ -403,7 +421,9 @@ bool RawDisk::probeCapacity(
     }
     const auto freeBuffer = qScopeGuard([buffer]() { VirtualFree(buffer, 0, MEM_RELEASE); });
 
+    DWORD lastFailureCode = ERROR_SUCCESS;
     const auto failure = [&](const char *operation, std::uint64_t offset, DWORD code) {
+        lastFailureCode = code;
         setRestoreError(
             error,
             displayError,
@@ -456,6 +476,9 @@ bool RawDisk::probeCapacity(
         }
     };
     if (!runCapacityProbe(probe, QRandomGenerator::system()->generate64(), calls, verdict, probeFailure)) {
+        if (probeFailure) {
+            probeFailure->mediaError = isMediaErrorCode(lastFailureCode);
+        }
         return false;
     }
     if (reporter) {

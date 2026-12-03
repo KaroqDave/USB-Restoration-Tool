@@ -103,8 +103,11 @@ their flash holds. It runs before the final partition is created.
 - A missing block or a block found at another offset stops the restore. The
   message gives a capacity estimate when the samples support one. A write or
   read that fails after earlier ones succeeded also stops it, and the message
-  says where the drive stopped working; a failure on the first write, or of the
-  flush, is reported as the device error it is. The drive's
+  says where the drive stopped working. That applies only to errors the drive
+  itself returns, such as an I/O error. A refused, busy or vanished device, a
+  failure on the first write and a failed flush are reported as the device
+  errors they are, so a volume Windows has not finished removing is never
+  mistaken for a counterfeit. The drive's
   earlier contents are no longer intact, which the acknowledgement already covered.
 - The sample at the end can expose writes that a drive discards past its real
   capacity. The power-of-two grid helps expose address wrapping when the wrap

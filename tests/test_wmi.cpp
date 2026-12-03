@@ -105,6 +105,32 @@ class WmiTests : public QObject {
         }
     }
 
+    // A volume Windows has not finished removing refuses writes with ACCESS_DENIED; that must not
+    // be read as a counterfeit drive running out.
+    void tellsMediaErrorsFromRefusedOrMissingDevices()
+    {
+        for (const DWORD code :
+             {DWORD(ERROR_IO_DEVICE),
+              DWORD(ERROR_CRC),
+              DWORD(ERROR_SECTOR_NOT_FOUND),
+              DWORD(ERROR_WRITE_FAULT),
+              DWORD(ERROR_READ_FAULT),
+              DWORD(ERROR_GEN_FAILURE)}) {
+            QVERIFY2(isMediaErrorCode(code), qPrintable(QString::number(code)));
+        }
+        for (const DWORD code :
+             {DWORD(ERROR_SUCCESS),
+              DWORD(ERROR_ACCESS_DENIED),
+              DWORD(ERROR_SHARING_VIOLATION),
+              DWORD(ERROR_LOCK_VIOLATION),
+              DWORD(ERROR_NOT_READY),
+              DWORD(ERROR_DEVICE_NOT_CONNECTED),
+              DWORD(ERROR_NO_SUCH_DEVICE),
+              DWORD(ERROR_FILE_NOT_FOUND)}) {
+            QVERIFY2(!isMediaErrorCode(code), qPrintable(QString::number(code)));
+        }
+    }
+
     void retriesNotReadyOnlyUntilTheFirstRawWriteLands()
     {
         RawWriteRetry retry;

@@ -1363,6 +1363,10 @@ class CoreTests : public QObject {
         QVERIFY(!completed);
         QVERIFY(failure.afterSuccessfulIo);
         QCOMPARE(failure.offset, 16 * GiB);
+        // Only the backend can tell a media error from a refused or vanished device.
+        QVERIFY(!suggestsCounterfeit(failure));
+        failure.mediaError = true;
+        QVERIFY(suggestsCounterfeit(failure));
 
         const QString refusal = capacityProbeIoRefusal(
             QStringLiteral("/dev/sdx"), 64 * GiB, failure, QStringLiteral("Could not write to /dev/sdx: I/O error"));

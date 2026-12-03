@@ -70,7 +70,15 @@ struct CapacityProbeDevice {
 struct CapacityProbeFailure {
     std::uint64_t offset = 0;
     bool afterSuccessfulIo = false;
+    // Set by the backend when the error is one the drive itself returned, such as EIO, rather than
+    // the device being held, refused or gone. Only then does the failure suggest a counterfeit.
+    bool mediaError = false;
 };
+
+inline bool suggestsCounterfeit(const CapacityProbeFailure &failure)
+{
+    return failure.afterSuccessfulIo && failure.mediaError;
+}
 
 // Writes every block in ascending order, so a wrapped write overwrites a lower block that was
 // written first, then flushes and reads every block back. False on an I/O error.

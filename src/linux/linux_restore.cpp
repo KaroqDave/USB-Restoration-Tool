@@ -463,11 +463,12 @@ bool probeLinuxCapacity(
     CapacityVerdict verdict;
     CapacityProbeFailure failure;
     if (!runCapacityProbe(probe, QRandomGenerator::system()->generate64(), calls, &verdict, &failure)) {
+        failure.mediaError = isMediaErrorNumber(device.lastIoErrorNumber());
         reporter.detail(QStringLiteral("Capacity check stopped at byte %1: %2").arg(failure.offset).arg(ioError));
         setRestoreError(
             error,
             displayError,
-            failure.afterSuccessfulIo
+            suggestsCounterfeit(failure)
                 ? RestoreMessage{
                       capacityProbeIoRefusal(disk.deviceId, disk.size, failure, ioError),
                       capacityProbeIoRefusal(disk.deviceId, disk.size, failure, ioDisplayError.isEmpty() ? ioError : ioDisplayError, TextMode::Display)}

@@ -16,6 +16,11 @@
 
 namespace usbrestore {
 
+// Errors the drive itself returns, as opposed to access, sharing or the device being gone. A
+// volume Windows has not finished removing refuses writes with ACCESS_DENIED, which says
+// nothing about the drive's capacity.
+bool isMediaErrorCode(DWORD code);
+
 class RawWriteRetry {
   public:
     DWORD write(const std::function<DWORD(DWORD *)> &attempt, const std::function<void()> &wait, DWORD *written);

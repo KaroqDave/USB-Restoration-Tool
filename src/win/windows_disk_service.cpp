@@ -320,7 +320,7 @@ bool WindowsDiskService::restore(
         setRestoreError(
             error,
             displayError,
-            probeFailure.afterSuccessfulIo
+            suggestsCounterfeit(probeFailure)
                 ? RestoreMessage{
                       capacityProbeIoRefusal(name, disk.size, probeFailure, ioError),
                       capacityProbeIoRefusal(name, disk.size, probeFailure, ioDisplayError.isEmpty() ? ioError : ioDisplayError, TextMode::Display)}
