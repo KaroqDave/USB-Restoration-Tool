@@ -16,9 +16,8 @@
 
 namespace usbrestore {
 
-// Errors the drive itself returns, as opposed to access, sharing or the device being gone. A
-// volume Windows has not finished removing refuses writes with ACCESS_DENIED, which says
-// nothing about the drive's capacity.
+// Errors the drive itself returns. A lingering volume's ACCESS_DENIED and a pulled stick's
+// GEN_FAILURE say nothing about its capacity.
 bool isMediaErrorCode(DWORD code);
 
 class RawWriteRetry {
@@ -56,17 +55,15 @@ class RawDisk {
 
     bool setRaw(QString *error = nullptr, QString *displayError = nullptr);
 
-    // The ProbeCapacity step. Call it once the disk has no volumes left. Uncached through a second
-    // handle to the same device where Windows allows one, so the reads come from the drive. False
-    // on an I/O error; the verdict says whether the drive holds what it reports.
+    // The ProbeCapacity step, once the disk has no volumes left. False on an I/O error, described by
+    // probeFailure and ioError; otherwise the verdict says whether the drive holds what it reports.
     bool probeCapacity(
         std::uint64_t diskSize,
         quint32 sectorSize,
+        RestoreReporter &reporter,
         CapacityVerdict *verdict,
-        CapacityProbeFailure *probeFailure = nullptr,
-        RestoreReporter *reporter = nullptr,
-        QString *error = nullptr,
-        QString *displayError = nullptr);
+        CapacityProbeFailure *probeFailure,
+        RestoreMessage *ioError);
 
     // Removes whatever partition deletion through WMI could not, such as the whole-disk partition
     // Windows invents for a "superfloppy", and confirms Windows then lists no partition at all.

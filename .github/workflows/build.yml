@@ -372,11 +372,11 @@ jobs:
             exit 1
           }
 
+          # The same deletion as in preview-cleanup.yml, which has no checkout to share a script from.
           if resource_exists "repos/$GH_REPO/releases/tags/$tag"; then
-            gh release delete "$tag" --yes
-          fi
+            gh release delete "$tag" --cleanup-tag --yes
           # An interrupted publication can leave the tag without a release.
-          if resource_exists "repos/$GH_REPO/git/ref/tags/$tag"; then
+          elif resource_exists "repos/$GH_REPO/git/ref/tags/$tag"; then
             gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$tag" --silent
           fi
           url="$(gh release create "$tag" assets/* \
@@ -390,8 +390,9 @@ jobs:
           **Preview build ready:** [$title]($url) ($LABEL, commit ${target:0:7}).
 
           Windows zip, AppImage, .deb and .rpm, each with a .sha256. Use it only on drives whose contents do not matter."
-            existing="$(gh api "repos/$GH_REPO/issues/$PR_NUMBER/comments?per_page=100" \
-              --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))][0].id // empty")"
+            existing="$(gh api --paginate "repos/$GH_REPO/issues/$PR_NUMBER/comments?per_page=100" \
+              --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" \
+              | sed -n 1p)"
             if [ -n "$existing" ]; then
               gh api -X PATCH "repos/$GH_REPO/issues/comments/$existing" -f body="$body" > /dev/null
             else

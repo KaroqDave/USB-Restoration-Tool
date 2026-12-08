@@ -42,9 +42,9 @@ jobs:
             exit 1
           }
 
+          # The same deletion as in build.yml's publish-preview job.
           if resource_exists "repos/$GH_REPO/releases/tags/$tag"; then
-            gh release delete "$tag" --yes
-          fi
-          if resource_exists "repos/$GH_REPO/git/ref/tags/$tag"; then
+            gh release delete "$tag" --cleanup-tag --yes
+          elif resource_exists "repos/$GH_REPO/git/ref/tags/$tag"; then
             gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$tag" --silent
           fi

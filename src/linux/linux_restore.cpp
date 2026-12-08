@@ -441,55 +441,33 @@ bool probeLinuxCapacity(
         reporter.detail(QStringLiteral("Capacity check skipped: %1 is too small to probe").arg(disk.deviceId));
         return true;
     }
-    QString ioError;
-    QString ioDisplayError;
+    RestoreMessage ioError;
     CapacityProbeDevice calls;
     calls.write = [&](std::uint64_t offset, const QByteArray &block) {
-        return device.writeAt(offset, block, &ioError, &ioDisplayError);
+        return device.writeAt(offset, block, &ioError.english, &ioError.display);
     };
-    calls.flush = [&]() { return device.flush(&ioError, &ioDisplayError, BlockDevice::CacheInvalidation::Required); };
+    calls.flush = [&]() {
+        return device.flush(&ioError.english, &ioError.display) &&
+               device.dropReadCache(&ioError.english, &ioError.display);
+    };
     calls.read = [&](std::uint64_t offset, QByteArray *block) {
-        return device.readAt(offset, static_cast<qsizetype>(probe.blockBytes), block, &ioError, &ioDisplayError);
+        return device.readAt(
+            offset, static_cast<qsizetype>(probe.blockBytes), block, &ioError.english, &ioError.display);
     };
-    int lastQuarter = 0;
-    calls.progress = [&](int done, int total) {
-        const int quarter = done * 4 / total;
-        if (quarter > lastQuarter && quarter < 4) {
-            lastQuarter = quarter;
-            reporter.detail(QStringLiteral("Capacity check %1% done").arg(quarter * 25));
-        }
-    };
+    calls.progress = capacityProbeProgressLog([&reporter](const QString &line) { reporter.detail(line); });
 
     CapacityVerdict verdict;
     CapacityProbeFailure failure;
     if (!runCapacityProbe(probe, QRandomGenerator::system()->generate64(), calls, &verdict, &failure)) {
-        failure.mediaError = isMediaErrorNumber(device.lastIoErrorNumber());
-        reporter.detail(QStringLiteral("Capacity check stopped at byte %1: %2").arg(failure.offset).arg(ioError));
-        setRestoreError(
-            error,
-            displayError,
-            suggestsCounterfeit(failure)
-                ? RestoreMessage{
-                      capacityProbeIoRefusal(disk.deviceId, disk.size, failure, ioError),
-                      capacityProbeIoRefusal(disk.deviceId, disk.size, failure, ioDisplayError.isEmpty() ? ioError : ioDisplayError, TextMode::Display)}
-                : RestoreMessage{ioError, ioDisplayError.isEmpty() ? ioError : ioDisplayError});
+        // An unplugged stick fails with EIO too, but afterwards reports no size.
+        failure.mediaError = isMediaErrorNumber(device.lastIoErrorNumber()) && device.sizeInBytes() == disk.size;
+        reporter.detail(capacityProbeFailureDetail(failure, ioError.english));
+        setRestoreError(error, displayError, capacityProbeFailureMessage(disk.deviceId, disk.size, failure, ioError));
         return false;
     }
-    reporter.detail(QStringLiteral("Capacity check wrote and read back %1 blocks of %2 bytes: %3")
-                        .arg(probe.offsets.size())
-                        .arg(probe.blockBytes)
-                        .arg(
-                            verdict.genuine ? QStringLiteral("all intact")
-                                            : QStringLiteral("%1 lost, %2 found under another offset")
-                                                  .arg(verdict.lostBlocks)
-                                                  .arg(verdict.misplacedBlocks)));
+    reporter.detail(capacityProbeSummary(probe, verdict));
     if (!verdict.genuine) {
-        setRestoreError(
-            error,
-            displayError,
-            RestoreMessage{
-                capacityProbeRefusal(disk.deviceId, disk.size, verdict),
-                capacityProbeRefusal(disk.deviceId, disk.size, verdict, TextMode::Display)});
+        setRestoreError(error, displayError, capacityProbeVerdictMessage(disk.deviceId, disk.size, verdict));
         return false;
     }
     return true;
@@ -505,8 +483,7 @@ bool waitForNewPartition(
     QString *displayError)
 {
     const QString path = devicePathFor(partitionNameFor(diskName, 1));
-    QString lastError;
-    QString lastDisplayError;
+    RestoreMessage lastError;
     bool appeared = false;
     QElapsedTimer timer;
     timer.start();
@@ -516,15 +493,20 @@ bool waitForNewPartition(
             appeared = true;
             // Reopened every attempt: a re-read can replace the node with a new device number.
             BlockDevice partition(path);
-            if (partition.open(BlockDevice::Access::Inspect, &lastError, &lastDisplayError) &&
-                partition.verifyPartitionOf(diskName, std::nullopt, &lastError, &lastDisplayError)) {
+            if (partition.open(BlockDevice::Access::Inspect, &lastError.english, &lastError.display) &&
+                partition.verifyPartitionOf(diskName, std::nullopt, &lastError.english, &lastError.display)) {
+                // Compare only the sequence here: the listing just checked can vanish again mid re-read.
+                std::uint64_t actual = 0;
+                if (partition.diskSequence(&actual) && actual == diskSequence) {
+                    if (partitionPath) {
+                        *partitionPath = path;
+                    }
+                    return true;
+                }
+                // A different disk instance is final, and the full check names it.
                 if (!partition.verifyPartitionOf(diskName, diskSequence, error, displayError)) {
                     return false;
                 }
-                if (partitionPath) {
-                    *partitionPath = path;
-                }
-                return true;
             }
         }
         if (timer.elapsed() >= timeoutMs) {
@@ -539,12 +521,7 @@ bool waitForNewPartition(
     }
 
     if (appeared) {
-        if (error) {
-            *error = lastError;
-        }
-        if (displayError) {
-            *displayError = lastDisplayError;
-        }
+        setRestoreError(error, displayError, lastError);
         return false;
     }
     setRestoreError(

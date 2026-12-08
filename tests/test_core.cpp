@@ -1361,15 +1361,24 @@ class CoreTests : public QObject {
         CapacityProbeFailure failure;
         probeSimulatedDrive(drive, 64 * GiB, &completed, &failure);
         QVERIFY(!completed);
+        QCOMPARE(failure.stage, CapacityProbeFailure::Stage::Write);
         QVERIFY(failure.afterSuccessfulIo);
         QCOMPARE(failure.offset, 16 * GiB);
+        QCOMPARE(
+            capacityProbeFailureDetail(failure, QStringLiteral("I/O error")),
+            QStringLiteral("Capacity check stopped at byte %1: I/O error").arg(16 * GiB));
+
         // Only the backend can tell a media error from a refused or vanished device.
+        const RestoreMessage ioError(QStringLiteral("Could not write to /dev/sdx: I/O error"));
         QVERIFY(!suggestsCounterfeit(failure));
+        QCOMPARE(
+            capacityProbeFailureMessage(QStringLiteral("/dev/sdx"), 64 * GiB, failure, ioError).english,
+            ioError.english);
         failure.mediaError = true;
         QVERIFY(suggestsCounterfeit(failure));
 
-        const QString refusal = capacityProbeIoRefusal(
-            QStringLiteral("/dev/sdx"), 64 * GiB, failure, QStringLiteral("Could not write to /dev/sdx: I/O error"));
+        const QString refusal =
+            capacityProbeFailureMessage(QStringLiteral("/dev/sdx"), 64 * GiB, failure, ioError).english;
         QVERIFY2(refusal.contains(formatByteSize(16 * GiB)), qPrintable(refusal));
         QVERIFY2(refusal.contains(QStringLiteral("Counterfeit")), qPrintable(refusal));
         QVERIFY2(refusal.contains(QStringLiteral("no longer intact")), qPrintable(refusal));
@@ -1394,7 +1403,28 @@ class CoreTests : public QObject {
         bool completed = true;
         probeSimulatedDrive(flush, 8 * GiB, &completed, &failure);
         QVERIFY(!completed);
+        QCOMPARE(failure.stage, CapacityProbeFailure::Stage::Flush);
         QVERIFY(!failure.afterSuccessfulIo);
+        // A flush has no block to point at.
+        QCOMPARE(
+            capacityProbeFailureDetail(failure, QStringLiteral("EIO")),
+            QStringLiteral("Capacity check could not flush its writes: EIO"));
+    }
+
+    // The GUI reads a quiet log as a stalled drive, so a long probe must log well inside 15 s.
+    void logsProbeProgressOnlyEverySoOften()
+    {
+        QStringList lines;
+        const auto progress = capacityProbeProgressLog([&lines](const QString &line) { lines.append(line); });
+        progress(1, 100);
+        QVERIFY(lines.isEmpty());
+        QTest::qWait(5100);
+        progress(2, 100);
+        progress(3, 100);
+        QCOMPARE(lines, QStringList({QStringLiteral("Capacity check: 2 of 100 block writes and reads done")}));
+        QTest::qWait(5100);
+        progress(100, 100);
+        QCOMPARE(lines.size(), 1);
     }
 
     void stopsTheProbeOnAWriteError()
@@ -1411,7 +1441,7 @@ class CoreTests : public QObject {
     void refusesLabelsThatCouldBeReadAsOptions()
     {
         const auto valid = [](const char *label) {
-            return isValidVolumeLabel(QString::fromUtf8(label), FileSystemType::ExFat);
+            return checkVolumeLabel(QString::fromUtf8(label), FileSystemType::ExFat);
         };
         QVERIFY(valid("USB"));
         QVERIFY(valid("USB_1-2"));
@@ -1442,8 +1472,8 @@ class CoreTests : public QObject {
         QFETCH(FileSystemType, fileSystem);
         QFETCH(int, maximum);
         QCOMPARE(maxVolumeLabelLength(fileSystem), maximum);
-        QVERIFY(isValidVolumeLabel(QString(maximum, QLatin1Char('A')), fileSystem));
-        QVERIFY(!isValidVolumeLabel(QString(maximum + 1, QLatin1Char('A')), fileSystem));
+        QVERIFY(checkVolumeLabel(QString(maximum, QLatin1Char('A')), fileSystem));
+        QVERIFY(!checkVolumeLabel(QString(maximum + 1, QLatin1Char('A')), fileSystem));
 
         QString reason;
         QVERIFY(!checkVolumeLabel(QString(maximum + 1, QLatin1Char('A')), fileSystem, &reason));
@@ -1459,9 +1489,9 @@ class CoreTests : public QObject {
     {
         QCOMPARE(normalizedVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::Fat32), QStringLiteral("STICK 1"));
         QCOMPARE(normalizedVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::ExFat), QStringLiteral("Stick 1"));
-        QVERIFY(isValidVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::ExFat));
-        QVERIFY(isValidVolumeLabel(QStringLiteral("STICK 1"), FileSystemType::Fat32));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::Fat32));
+        QVERIFY(checkVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::ExFat));
+        QVERIFY(checkVolumeLabel(QStringLiteral("STICK 1"), FileSystemType::Fat32));
+        QVERIFY(!checkVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::Fat32));
         QCOMPARE(defaultVolumeLabel(), QStringLiteral("USB"));
     }
 

@@ -480,9 +480,9 @@ bool BlockDevice::readAt(
     return true;
 }
 
-bool BlockDevice::flush(QString *error, QString *displayError, CacheInvalidation cacheInvalidation)
+bool BlockDevice::flush(QString *error, QString *displayError)
 {
-    if (m_fd < 0 && cacheInvalidation == CacheInvalidation::BestEffort) {
+    if (m_fd < 0) {
         return true;
     }
     if (::fsync(m_fd) != 0) {
@@ -496,9 +496,15 @@ bool BlockDevice::flush(QString *error, QString *displayError, CacheInvalidation
                 errorNumber));
         return false;
     }
-    // A buffered read could return the probe's own writes without checking the drive.
-    if (::ioctl(m_fd, BLKFLSBUF, 0) != 0 && cacheInvalidation == CacheInvalidation::Required) {
-        const int errorNumber = errno;
+    // Drop the cached copy so the partition scan reads the new table, not the old one.
+    ::ioctl(m_fd, BLKFLSBUF, 0);
+    return true;
+}
+
+bool BlockDevice::dropReadCache(QString *error, QString *displayError)
+{
+    if (m_fd < 0 || ::ioctl(m_fd, BLKFLSBUF, 0) != 0) {
+        const int errorNumber = m_fd < 0 ? EBADF : errno;
         setRestoreError(
             error,
             displayError,

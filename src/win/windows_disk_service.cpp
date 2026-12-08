@@ -303,10 +303,8 @@ bool WindowsDiskService::restore(
     beginStep(RestoreStep::ProbeCapacity);
     CapacityVerdict verdict;
     CapacityProbeFailure probeFailure;
-    QString ioError;
-    QString ioDisplayError;
-    const bool probed = rawDisk.probeCapacity(
-        disk.size, disk.sectorSize, &verdict, &probeFailure, &reporter, &ioError, &ioDisplayError);
+    RestoreMessage ioError;
+    const bool probed = rawDisk.probeCapacity(disk.size, disk.sectorSize, reporter, &verdict, &probeFailure, &ioError);
     if (rawDisk.notReadyRetries() > 0) {
         reporter.detail(QStringLiteral(
                             "Retried the first capacity check write to disk %1 %2 time(s) after Windows refused "
@@ -316,24 +314,14 @@ bool WindowsDiskService::restore(
     }
     const QString name = disk.displayId.isEmpty() ? disk.deviceId : disk.displayId;
     if (!probed) {
-        reporter.detail(QStringLiteral("Capacity check stopped at byte %1: %2").arg(probeFailure.offset).arg(ioError));
-        setRestoreError(
-            error,
-            displayError,
-            suggestsCounterfeit(probeFailure)
-                ? RestoreMessage{
-                      capacityProbeIoRefusal(name, disk.size, probeFailure, ioError),
-                      capacityProbeIoRefusal(name, disk.size, probeFailure, ioDisplayError.isEmpty() ? ioError : ioDisplayError, TextMode::Display)}
-                : RestoreMessage{ioError, ioDisplayError.isEmpty() ? ioError : ioDisplayError});
+        // A stick pulled mid-check fails with I/O errors too, but its handle no longer passes this.
+        probeFailure.mediaError = probeFailure.mediaError && rawDisk.verifyIdentity(disk);
+        reporter.detail(capacityProbeFailureDetail(probeFailure, ioError.english));
+        setRestoreError(error, displayError, capacityProbeFailureMessage(name, disk.size, probeFailure, ioError));
         return false;
     }
     if (!verdict.genuine) {
-        setRestoreError(
-            error,
-            displayError,
-            RestoreMessage{
-                capacityProbeRefusal(name, disk.size, verdict),
-                capacityProbeRefusal(name, disk.size, verdict, TextMode::Display)});
+        setRestoreError(error, displayError, capacityProbeVerdictMessage(name, disk.size, verdict));
         return false;
     }
 

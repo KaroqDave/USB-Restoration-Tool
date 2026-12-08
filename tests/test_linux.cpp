@@ -84,13 +84,13 @@ int attachScanningLoop(int backing, int sectorSize, QString *path)
     return fd;
 }
 
-// In 512-byte units whatever the sector size, as sysfs reports it.
 // The literal's embedded NULs included, its terminating one not.
 template <qsizetype N> QByteArray bytes(const char (&text)[N])
 {
     return QByteArray(text, N - 1);
 }
 
+// In 512-byte units whatever the sector size, as sysfs reports it.
 quint64 firstPartitionStart(const QString &diskPath)
 {
     const QString name = QFileInfo(diskPath).fileName();
@@ -385,7 +385,6 @@ class LinuxTests : public QObject {
         QVERIFY(error.contains(QStringLiteral("outside")));
     }
 
-    // The errno a syscall reports is not what the person holding the drive needs.
     void recognisesBlockDeviceUevents_data()
     {
         QTest::addColumn<QByteArray>("message");
@@ -587,6 +586,7 @@ class LinuxTests : public QObject {
         QVERIFY2(error.contains(QStringLiteral("no longer intact")), qPrintable(error));
     }
 
+    // The errno a syscall reports is not what the person holding the drive needs.
     void explainsDeviceFailuresInPlainLanguage()
     {
         const QString busy = deviceErrorMessage(QStringLiteral("Could not open /dev/sdb"), EBUSY).english;

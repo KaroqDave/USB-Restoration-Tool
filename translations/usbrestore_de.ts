@@ -876,12 +876,12 @@ Details: %1</translation>
         <translation>die Kapazitätsprüfung schreiben</translation>
     </message>
     <message>
-        <source>flush the capacity check to</source>
-        <translation>die Kapazitätsprüfung auf das Laufwerk übertragen</translation>
-    </message>
-    <message>
         <source>read the capacity check from</source>
         <translation>die Kapazitätsprüfung zurücklesen</translation>
+    </message>
+    <message>
+        <source>flush the capacity check</source>
+        <translation>die Kapazitätsprüfung auf das Laufwerk übertragen</translation>
     </message>
 </context>
 <context>

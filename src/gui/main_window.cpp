@@ -374,6 +374,8 @@ QWidget *MainWindow::buildRestoreSection()
 
     m_planLabel = footnoteLabel();
     m_planLabel->setObjectName(QStringLiteral("restorePlan"));
+    // It shows the typed label, which must read as typed rather than as markup.
+    m_planLabel->setTextFormat(Qt::PlainText);
 
     m_statusLabel = new QLabel;
     m_statusLabel->setObjectName(QStringLiteral("statusBadge"));
@@ -515,8 +517,7 @@ FileSystemType MainWindow::selectedFileSystem() const
 // Normalized, so the plan, the confirmation and the formatter all show what will be written.
 QString MainWindow::selectedVolumeLabel() const
 {
-    const QString typed = m_volumeLabelEdit ? m_volumeLabelEdit->text() : defaultVolumeLabel();
-    return normalizedVolumeLabel(typed, selectedFileSystem());
+    return normalizedVolumeLabel(m_volumeLabelEdit->text(), selectedFileSystem());
 }
 
 MainWindow::~MainWindow()
@@ -536,8 +537,8 @@ void MainWindow::refreshDisks()
 
     m_scanning = true;
     m_rescanPending = false;
+    // The list stays usable: device events start scans at any moment, and Restore waits anyway.
     m_refreshButton->setEnabled(false);
-    m_diskList->setEnabled(false);
     updateRestoreState();
 
     struct ScanResult {
@@ -689,6 +690,11 @@ void MainWindow::updateRestoreState()
     if (m_restoreRunning) {
         return;
     }
+    const QString style = partitionStyleLabel(selectedPartitionStyle());
+    const QString fileSystem = fileSystemTypeName(selectedFileSystem());
+    m_planLabel->setText(tr("Erases all contents. Creates one %1 partition formatted %2, labelled %3.")
+                             .arg(style, fileSystem, selectedVolumeLabel()));
+
     // Device events start scans at any moment; disabling the settings would take the label field
     // away mid-word. Only Restore waits for the scan.
     if (m_scanning) {
@@ -697,15 +703,8 @@ void MainWindow::updateRestoreState()
         return;
     }
 
-    const QString style = partitionStyleLabel(selectedPartitionStyle());
-    const QString fileSystem = fileSystemTypeName(selectedFileSystem());
-    m_planLabel->setText(tr("Erases all contents. Creates one %1 partition formatted %2, labelled %3.")
-                             .arg(style, fileSystem, selectedVolumeLabel()));
-
     if (!m_scanError.english.isEmpty()) {
-        m_styleCombo->setEnabled(false);
-        m_fileSystemCombo->setEnabled(false);
-        m_volumeLabelEdit->setEnabled(false);
+        setRestoreSettingsEnabled(false);
         m_restoreButton->setEnabled(false);
         const QString detail = m_scanError.translated();
         setStatus(
@@ -715,9 +714,7 @@ void MainWindow::updateRestoreState()
 
     const DiskInfo *disk = selectedDisk();
     if (!disk) {
-        m_styleCombo->setEnabled(false);
-        m_fileSystemCombo->setEnabled(false);
-        m_volumeLabelEdit->setEnabled(false);
+        setRestoreSettingsEnabled(false);
         m_restoreButton->setEnabled(false);
         setStatus(
             StatusKind::Info,
@@ -726,9 +723,7 @@ void MainWindow::updateRestoreState()
         return;
     }
 
-    m_styleCombo->setEnabled(true);
-    m_fileSystemCombo->setEnabled(true);
-    m_volumeLabelEdit->setEnabled(true);
+    setRestoreSettingsEnabled(true);
 
     QString reason;
     if (!isSafeRestoreTarget(*disk, m_guard, &reason, TextMode::Display)) {
@@ -836,8 +831,7 @@ void MainWindow::beginRestore(const RestoreRequest &request)
                                  QString::number(disk.sectorSize),
                                  disk.mountPoints.join(QStringLiteral(", ")),
                                  disk.labels.join(QStringLiteral(", "))));
-    m_restoreFileSystem = request.fileSystem;
-    m_restoreVolumeLabel = request.volumeLabel;
+    m_confirmedRequest = request;
 
     setRunning(true);
     setStatus(StatusKind::Running, tr("Restoring %1...").arg(disk.displayId));
@@ -964,13 +958,21 @@ void MainWindow::onRestoreCancelled()
 
 void MainWindow::onRestoreFinished(const QString &location)
 {
-    const QString summary = tr("The disk is now one %1 volume labelled %2 at %3.")
-                                .arg(fileSystemTypeName(m_restoreFileSystem), m_restoreVolumeLabel, location);
+    const QString summary =
+        tr("The disk is now one %1 volume labelled %2 at %3.")
+            .arg(fileSystemTypeName(m_confirmedRequest.fileSystem), m_confirmedRequest.volumeLabel, location);
     if (m_restoreDialog) {
         m_restoreDialog->finishSuccess(summary);
     }
     setRunning(false);
     refreshDisks();
+}
+
+void MainWindow::setRestoreSettingsEnabled(bool enabled)
+{
+    m_styleCombo->setEnabled(enabled);
+    m_fileSystemCombo->setEnabled(enabled);
+    m_volumeLabelEdit->setEnabled(enabled);
 }
 
 void MainWindow::setRunning(bool running)
@@ -989,9 +991,7 @@ void MainWindow::setRunning(bool running)
     m_diskList->setEnabled(!running);
     m_refreshButton->setEnabled(!running);
     m_languageButton->setEnabled(!running);
-    m_styleCombo->setEnabled(!running && selectedDisk() != nullptr);
-    m_fileSystemCombo->setEnabled(!running && selectedDisk() != nullptr);
-    m_volumeLabelEdit->setEnabled(!running && selectedDisk() != nullptr);
+    setRestoreSettingsEnabled(!running && selectedDisk() != nullptr);
 
     m_restoreButton->setEnabled(!running);
 

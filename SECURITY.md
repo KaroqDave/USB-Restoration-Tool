@@ -104,7 +104,10 @@ their flash holds. It runs before the final partition is created.
   message gives a capacity estimate when the samples support one. A write or
   read that fails after earlier ones succeeded also stops it, and the message
   says where the drive stopped working. That applies only to errors the drive
-  itself returns, such as an I/O error. A refused, busy or vanished device, a
+  itself returns, such as an I/O error, and only while the drive is still
+  attached: a stick pulled mid-check fails with an I/O error too, so Linux
+  requires the device to still report its full size and Windows requires the
+  open handle to pass the identity check. A refused, busy or vanished device, a
   failure on the first write and a failed flush are reported as the device
   errors they are, so a volume Windows has not finished removing is never
   mistaken for a counterfeit. The drive's

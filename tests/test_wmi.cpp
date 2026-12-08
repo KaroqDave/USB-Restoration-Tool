@@ -77,6 +77,13 @@ WmiObject storageJob(std::optional<quint32> state, std::optional<quint32> errorC
     return job;
 }
 
+struct StepCounter : RestoreReporter {
+    int steps = 0;
+    void step(const RestoreMessage &) override { ++steps; }
+    void detail(const QString &) override {}
+    bool cancelRequested() const override { return false; }
+};
+
 } // namespace
 
 class WmiTests : public QObject {
@@ -105,8 +112,8 @@ class WmiTests : public QObject {
         }
     }
 
-    // A volume Windows has not finished removing refuses writes with ACCESS_DENIED; that must not
-    // be read as a counterfeit drive running out.
+    // A lingering volume refuses writes with ACCESS_DENIED, and a pulled stick often fails with
+    // GEN_FAILURE; neither may be read as a counterfeit running out.
     void tellsMediaErrorsFromRefusedOrMissingDevices()
     {
         for (const DWORD code :
@@ -114,13 +121,13 @@ class WmiTests : public QObject {
               DWORD(ERROR_CRC),
               DWORD(ERROR_SECTOR_NOT_FOUND),
               DWORD(ERROR_WRITE_FAULT),
-              DWORD(ERROR_READ_FAULT),
-              DWORD(ERROR_GEN_FAILURE)}) {
+              DWORD(ERROR_READ_FAULT)}) {
             QVERIFY2(isMediaErrorCode(code), qPrintable(QString::number(code)));
         }
         for (const DWORD code :
              {DWORD(ERROR_SUCCESS),
               DWORD(ERROR_ACCESS_DENIED),
+              DWORD(ERROR_GEN_FAILURE),
               DWORD(ERROR_SHARING_VIOLATION),
               DWORD(ERROR_LOCK_VIOLATION),
               DWORD(ERROR_NOT_READY),
@@ -225,12 +232,7 @@ class WmiTests : public QObject {
 
     void refusesOversizedMbrBeforeAnyBackendStep()
     {
-        struct Reporter : RestoreReporter {
-            int steps = 0;
-            void step(const RestoreMessage &) override { ++steps; }
-            void detail(const QString &) override {}
-            bool cancelRequested() const override { return false; }
-        } reporter;
+        StepCounter reporter;
         Translations translations;
         QVERIFY(translations.load(Language::German));
         WindowsDiskService service;
@@ -251,12 +253,7 @@ class WmiTests : public QObject {
     // The GUI normalizes and checks the label, but the backend must not depend on that.
     void refusesAnUnusableLabelBeforeAnyBackendStep()
     {
-        struct Reporter : RestoreReporter {
-            int steps = 0;
-            void step(const RestoreMessage &) override { ++steps; }
-            void detail(const QString &) override {}
-            bool cancelRequested() const override { return false; }
-        } reporter;
+        StepCounter reporter;
         WindowsDiskService service;
         RestoreRequest request;
         request.disk.deviceId = QStringLiteral("synthetic-review-device");

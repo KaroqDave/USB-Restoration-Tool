@@ -3,10 +3,13 @@
 #include "core/disk.h"
 #include "core/safety.h"
 
+#include <QElapsedTimer>
+#include <QtEndian>
 #include <QtGlobal>
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 #include <numeric>
 
 namespace usbrestore {
@@ -20,22 +23,8 @@ constexpr std::uint64_t ProbeBlockBytes = 64 * 1024;
 constexpr std::uint64_t TargetProbeCount = 256;
 constexpr char ProbeMagic[8] = {'U', 'S', 'B', 'R', 'P', 'R', 'B', '1'};
 constexpr int HeaderBytes = 24;
-
-void putLittleEndian(char *target, std::uint64_t value)
-{
-    for (int index = 0; index < 8; ++index) {
-        target[index] = static_cast<char>((value >> (8 * index)) & 0xFF);
-    }
-}
-
-std::uint64_t getLittleEndian(const char *source)
-{
-    std::uint64_t value = 0;
-    for (int index = 0; index < 8; ++index) {
-        value |= static_cast<std::uint64_t>(static_cast<unsigned char>(source[index])) << (8 * index);
-    }
-    return value;
-}
+// Well inside the GUI's 15-second stall notice.
+constexpr qint64 ProgressLogIntervalMs = 5000;
 
 } // namespace
 
@@ -77,8 +66,8 @@ QByteArray capacityProbeBlock(const CapacityProbe &probe, std::uint64_t offset, 
     QByteArray block(static_cast<qsizetype>(probe.blockBytes), Qt::Uninitialized);
     char *data = block.data();
     std::memcpy(data, ProbeMagic, sizeof ProbeMagic);
-    putLittleEndian(data + 8, offset);
-    putLittleEndian(data + 16, nonce);
+    qToLittleEndian<quint64>(offset, data + 8);
+    qToLittleEndian<quint64>(nonce, data + 16);
 
     // xorshift64*: cheap, and seeded per offset so every block is different throughout.
     std::uint64_t state = (offset * 0x9E3779B97F4A7C15ull) ^ nonce ^ 0xD1B54A32D192ED03ull;
@@ -89,7 +78,7 @@ QByteArray capacityProbeBlock(const CapacityProbe &probe, std::uint64_t offset, 
         state ^= state >> 12;
         state ^= state << 25;
         state ^= state >> 27;
-        putLittleEndian(data + index, state * 0x2545F4914F6CDD1Dull);
+        qToLittleEndian<quint64>(state * 0x2545F4914F6CDD1Dull, data + index);
     }
     return block;
 }
@@ -101,16 +90,15 @@ CapacityProbeJudge::CapacityProbeJudge(const CapacityProbe &probe, std::uint64_t
 void CapacityProbeJudge::check(std::uint64_t offset, const QByteArray &readBack)
 {
     if (readBack == capacityProbeBlock(m_probe, offset, m_nonce)) {
-        m_hasIntactBlock = true;
-        m_lastIntactOffset = qMax(m_lastIntactOffset, offset);
+        m_lastIntactOffset = qMax(m_lastIntactOffset.value_or(0), offset);
         return;
     }
     m_verdict.genuine = false;
 
     // Another of this run's blocks turning up here means the controller wrapped its address.
     if (readBack.size() >= HeaderBytes && std::memcmp(readBack.constData(), ProbeMagic, sizeof ProbeMagic) == 0 &&
-        getLittleEndian(readBack.constData() + 16) == m_nonce) {
-        const std::uint64_t taggedOffset = getLittleEndian(readBack.constData() + 8);
+        qFromLittleEndian<quint64>(readBack.constData() + 16) == m_nonce) {
+        const std::uint64_t taggedOffset = qFromLittleEndian<quint64>(readBack.constData() + 8);
         if (taggedOffset > offset && m_probe.offsets.contains(taggedOffset) &&
             readBack == capacityProbeBlock(m_probe, taggedOffset, m_nonce)) {
             ++m_verdict.misplacedBlocks;
@@ -128,7 +116,7 @@ CapacityVerdict CapacityProbeJudge::verdict() const
     CapacityVerdict result = m_verdict;
     if (m_wrapDistance > 0) {
         result.usableBytes = m_wrapDistance;
-    } else if (result.lostBlocks >= 2 && m_hasIntactBlock && m_lastIntactOffset < m_firstLostOffset) {
+    } else if (result.lostBlocks >= 2 && m_lastIntactOffset && *m_lastIntactOffset < m_firstLostOffset) {
         // A single bad block or intact data higher up does not establish a capacity cutoff.
         result.usableBytes = m_firstLostOffset;
     }
@@ -144,32 +132,34 @@ bool runCapacityProbe(
 {
     const int total = static_cast<int>(probe.offsets.size()) * 2;
     int done = 0;
-    const auto failAt = [&](std::uint64_t offset, bool driveAccess) {
+    using Stage = CapacityProbeFailure::Stage;
+    const auto failAt = [&](Stage stage, std::uint64_t offset) {
         if (failure) {
+            failure->stage = stage;
             failure->offset = offset;
-            failure->afterSuccessfulIo = driveAccess && done > 0;
+            // A flush failure can be the host's cache, so it is not read as the drive running out.
+            failure->afterSuccessfulIo = stage != Stage::Flush && done > 0;
         }
         return false;
     };
     for (const std::uint64_t offset : probe.offsets) {
         if (!device.write(offset, capacityProbeBlock(probe, offset, nonce))) {
-            return failAt(offset, true);
+            return failAt(Stage::Write, offset);
         }
         ++done;
         if (device.progress) {
             device.progress(done, total);
         }
     }
-    // A flush failure can be the host's cache, so it is not read as the drive running out.
     if (!device.flush()) {
-        return failAt(0, false);
+        return failAt(Stage::Flush, 0);
     }
 
     CapacityProbeJudge judge(probe, nonce);
     for (const std::uint64_t offset : probe.offsets) {
         QByteArray block;
         if (!device.read(offset, &block)) {
-            return failAt(offset, true);
+            return failAt(Stage::Read, offset);
         }
         judge.check(offset, block);
         ++done;
@@ -206,22 +196,68 @@ capacityProbeRefusal(const QString &disk, std::uint64_t reportedBytes, const Cap
         .arg(disk, formatByteSize(reportedBytes, mode), formatByteSize(verdict.usableBytes, mode));
 }
 
-QString capacityProbeIoRefusal(
+RestoreMessage capacityProbeFailureMessage(
     const QString &disk,
     std::uint64_t reportedBytes,
     const CapacityProbeFailure &failure,
-    const QString &ioError,
-    TextMode mode)
+    const RestoreMessage &ioError)
 {
-    return coreText(
-               QT_TRANSLATE_NOOP(
-                   "usbrestore::Core",
-                   "%1 reports %2, but stopped working at about %3 during the capacity check. Counterfeit drives "
-                   "often fail like this past their real size; the drive may also be failing. The restore stopped "
-                   "during the capacity check, and the drive's earlier contents are no longer intact. Return or "
-                   "replace the drive. Details: %4"),
-               mode)
-        .arg(disk, formatByteSize(reportedBytes, mode), formatByteSize(failure.offset, mode), ioError);
+    if (!suggestsCounterfeit(failure)) {
+        return ioError;
+    }
+    const auto explain = [&](const QString &details, TextMode mode) {
+        return coreText(
+                   QT_TRANSLATE_NOOP(
+                       "usbrestore::Core",
+                       "%1 reports %2, but stopped working at about %3 during the capacity check. Counterfeit drives "
+                       "often fail like this past their real size; the drive may also be failing. The restore "
+                       "stopped during the capacity check, and the drive's earlier contents are no longer intact. "
+                       "Return or replace the drive. Details: %4"),
+                   mode)
+            .arg(disk, formatByteSize(reportedBytes, mode), formatByteSize(failure.offset, mode), details);
+    };
+    const QString display = ioError.display.isEmpty() ? ioError.english : ioError.display;
+    return RestoreMessage{explain(ioError.english, TextMode::English), explain(display, TextMode::Display)};
+}
+
+QString capacityProbeSummary(const CapacityProbe &probe, const CapacityVerdict &verdict)
+{
+    return QStringLiteral("Capacity check wrote and read back %1 blocks of %2 bytes: %3")
+        .arg(probe.offsets.size())
+        .arg(probe.blockBytes)
+        .arg(
+            verdict.genuine ? QStringLiteral("all intact")
+                            : QStringLiteral("%1 lost, %2 found under another offset")
+                                  .arg(verdict.lostBlocks)
+                                  .arg(verdict.misplacedBlocks));
+}
+
+RestoreMessage
+capacityProbeVerdictMessage(const QString &disk, std::uint64_t reportedBytes, const CapacityVerdict &verdict)
+{
+    return RestoreMessage{
+        capacityProbeRefusal(disk, reportedBytes, verdict),
+        capacityProbeRefusal(disk, reportedBytes, verdict, TextMode::Display)};
+}
+
+QString capacityProbeFailureDetail(const CapacityProbeFailure &failure, const QString &ioError)
+{
+    if (failure.stage == CapacityProbeFailure::Stage::Flush) {
+        return QStringLiteral("Capacity check could not flush its writes: %1").arg(ioError);
+    }
+    return QStringLiteral("Capacity check stopped at byte %1: %2").arg(failure.offset).arg(ioError);
+}
+
+std::function<void(int done, int total)> capacityProbeProgressLog(std::function<void(const QString &line)> log)
+{
+    auto sinceLastLine = std::make_shared<QElapsedTimer>();
+    sinceLastLine->start();
+    return [sinceLastLine, log = std::move(log)](int done, int total) {
+        if (done < total && sinceLastLine->elapsed() >= ProgressLogIntervalMs) {
+            sinceLastLine->restart();
+            log(QStringLiteral("Capacity check: %1 of %2 block writes and reads done").arg(done).arg(total));
+        }
+    };
 }
 
 } // namespace usbrestore

@@ -84,14 +84,9 @@ class DiskService {
     // A RestoreMessage, so a scan failure left on screen can follow a language change.
     virtual QVector<DiskInfo> listUsbDisks(RestoreMessage *error = nullptr) const = 0;
 
-    // `changed` runs on the calling thread, often several times per plug, when a disk or a
-    // mount may have come or gone. It only prompts a rescan, so a spurious call is harmless.
-    // Null when the platform cannot watch; Refresh still works.
-    virtual std::unique_ptr<DeviceWatch> watchDevices(std::function<void()> changed) const
-    {
-        Q_UNUSED(changed);
-        return nullptr;
-    }
+    // `changed` runs on the calling thread, in bursts, and only prompts a rescan. Null when the
+    // platform cannot watch; Refresh still works.
+    virtual std::unique_ptr<DeviceWatch> watchDevices(std::function<void()> /*changed*/) const { return nullptr; }
 
     virtual bool refreshDisk(
         const DiskInfo &disk, DiskInfo *current, QString *error = nullptr, QString *displayError = nullptr) const = 0;

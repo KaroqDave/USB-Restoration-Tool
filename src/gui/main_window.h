@@ -91,6 +91,7 @@ class MainWindow : public QMainWindow {
     void renderSelectedDisk();
     void setStatus(StatusKind status, const QString &message, const QString &detail = {});
     void setRunning(bool running);
+    void setRestoreSettingsEnabled(bool enabled);
     void noteRestoreActivity();
     void appendLog(const QString &message);
     void beginRestore(const RestoreRequest &request);
@@ -125,8 +126,7 @@ class MainWindow : public QMainWindow {
     bool m_stallNoticeShown = false;
 
     // The result describes the confirmed request, not a later selection.
-    FileSystemType m_restoreFileSystem = FileSystemType::ExFat;
-    QString m_restoreVolumeLabel;
+    RestoreRequest m_confirmedRequest;
 
     QListWidget *m_diskList = nullptr;
     QLabel *m_subtitle = nullptr;
@@ -158,7 +158,6 @@ class MainWindow : public QMainWindow {
     QPushButton *m_openLogButton = nullptr;
     QPushButton *m_activityCloseButton = nullptr;
     QTimer *m_stallTimer = nullptr;
-    // One plug raises a burst of events; the rescan waits for them to stop.
     QTimer *m_rescanTimer = nullptr;
     QTextEdit *m_log = nullptr;
     QPointer<QDialog> m_activityDialog;

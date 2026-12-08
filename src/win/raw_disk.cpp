@@ -135,7 +135,6 @@ bool isMediaErrorCode(DWORD code)
     case ERROR_SEEK:
     case ERROR_WRITE_FAULT:
     case ERROR_READ_FAULT:
-    case ERROR_GEN_FAILURE:
     case ERROR_DEVICE_HARDWARE_ERROR:
     case ERROR_DISK_OPERATION_FAILED:
         return true;
@@ -373,17 +372,14 @@ bool RawDisk::clearPartitionSignatures(
 bool RawDisk::probeCapacity(
     std::uint64_t diskSize,
     quint32 sectorSize,
+    RestoreReporter &reporter,
     CapacityVerdict *verdict,
     CapacityProbeFailure *probeFailure,
-    RestoreReporter *reporter,
-    QString *error,
-    QString *displayError)
+    RestoreMessage *ioError)
 {
     const CapacityProbe probe = planCapacityProbe(diskSize, sectorSize);
     if (probe.offsets.isEmpty()) {
-        if (reporter) {
-            reporter->detail(QStringLiteral("Capacity check skipped: disk %1 is too small to probe").arg(m_diskNumber));
-        }
+        reporter.detail(QStringLiteral("Capacity check skipped: disk %1 is too small to probe").arg(m_diskNumber));
         *verdict = {};
         return true;
     }
@@ -396,11 +392,8 @@ bool RawDisk::probeCapacity(
         FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH);
     const bool uncached = handle != INVALID_HANDLE_VALUE;
     if (!uncached) {
-        if (reporter) {
-            reporter->detail(
-                QStringLiteral("Capacity check uses the restore handle: an uncached handle was refused (%1)")
-                    .arg(GetLastError()));
-        }
+        reporter.detail(QStringLiteral("Capacity check uses the restore handle: an uncached handle was refused (%1)")
+                            .arg(GetLastError()));
         handle = m_handle;
     }
     const auto closeHandle = qScopeGuard([handle, uncached]() {
@@ -413,10 +406,7 @@ bool RawDisk::probeCapacity(
     const auto bytes = static_cast<DWORD>(probe.blockBytes);
     char *buffer = static_cast<char *>(VirtualAlloc(nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!buffer) {
-        setRestoreError(
-            error,
-            displayError,
-            lastError(QT_TRANSLATE_NOOP("usbrestore::Backend", "reserve memory for the capacity check")));
+        *ioError = lastError(QT_TRANSLATE_NOOP("usbrestore::Backend", "reserve memory for the capacity check"));
         return false;
     }
     const auto freeBuffer = qScopeGuard([buffer]() { VirtualFree(buffer, 0, MEM_RELEASE); });
@@ -424,13 +414,10 @@ bool RawDisk::probeCapacity(
     DWORD lastFailureCode = ERROR_SUCCESS;
     const auto failure = [&](const char *operation, std::uint64_t offset, DWORD code) {
         lastFailureCode = code;
-        setRestoreError(
-            error,
-            displayError,
-            windowsDeviceErrorMessage(
-                restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not %1 disk %2 at byte %3"))
-                    .arg(restoreText(operation), m_diskNumber, QString::number(offset)),
-                code));
+        *ioError = windowsDeviceErrorMessage(
+            restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not %1 disk %2 at byte %3"))
+                .arg(restoreText(operation), m_diskNumber, QString::number(offset)),
+            code);
         return false;
     };
 
@@ -449,48 +436,32 @@ bool RawDisk::probeCapacity(
     };
     calls.flush = [&]() {
         if (!FlushFileBuffers(handle)) {
-            return failure(QT_TRANSLATE_NOOP("usbrestore::Backend", "flush the capacity check to"), 0, GetLastError());
+            lastFailureCode = GetLastError();
+            *ioError = lastError(QT_TRANSLATE_NOOP("usbrestore::Backend", "flush the capacity check"));
+            return false;
         }
         return true;
     };
     calls.read = [&](std::uint64_t offset, QByteArray *block) {
         OVERLAPPED position = positionAt(offset);
         DWORD read = 0;
-        if (!ReadFile(handle, buffer, bytes, &read, &position)) {
+        const BOOL ok = ReadFile(handle, buffer, bytes, &read, &position);
+        if (!ok || read != bytes) {
             return failure(
-                QT_TRANSLATE_NOOP("usbrestore::Backend", "read the capacity check from"), offset, GetLastError());
-        }
-        if (read != bytes) {
-            return failure(
-                QT_TRANSLATE_NOOP("usbrestore::Backend", "read the capacity check from"), offset, ERROR_READ_FAULT);
+                QT_TRANSLATE_NOOP("usbrestore::Backend", "read the capacity check from"),
+                offset,
+                ok ? ERROR_READ_FAULT : GetLastError());
         }
         *block = QByteArray(buffer, static_cast<qsizetype>(bytes));
         return true;
     };
-    int lastQuarter = 0;
-    calls.progress = [&](int done, int total) {
-        const int quarter = done * 4 / total;
-        if (reporter && quarter > lastQuarter && quarter < 4) {
-            lastQuarter = quarter;
-            reporter->detail(QStringLiteral("Capacity check %1% done").arg(quarter * 25));
-        }
-    };
+    calls.progress = capacityProbeProgressLog([&reporter](const QString &line) { reporter.detail(line); });
+
     if (!runCapacityProbe(probe, QRandomGenerator::system()->generate64(), calls, verdict, probeFailure)) {
-        if (probeFailure) {
-            probeFailure->mediaError = isMediaErrorCode(lastFailureCode);
-        }
+        probeFailure->mediaError = isMediaErrorCode(lastFailureCode);
         return false;
     }
-    if (reporter) {
-        reporter->detail(QStringLiteral("Capacity check wrote and read back %1 blocks of %2 bytes: %3")
-                             .arg(probe.offsets.size())
-                             .arg(probe.blockBytes)
-                             .arg(
-                                 verdict->genuine ? QStringLiteral("all intact")
-                                                  : QStringLiteral("%1 lost, %2 found under another offset")
-                                                        .arg(verdict->lostBlocks)
-                                                        .arg(verdict->misplacedBlocks)));
-    }
+    reporter.detail(capacityProbeSummary(probe, *verdict));
     return true;
 }
 

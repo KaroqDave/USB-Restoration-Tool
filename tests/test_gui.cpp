@@ -634,9 +634,11 @@ class GuiTests : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(window.isScanning(), 5000);
         QVERIFY(label->isEnabled());
         QVERIFY(find<QComboBox>(window, "fileSystem")->isEnabled());
+        QVERIFY(find<QListWidget>(window, "diskList")->isEnabled());
         QVERIFY(!restore->isEnabled());
         QTest::keyClicks(label, QStringLiteral("ups"));
         QCOMPARE(label->text(), QStringLiteral("Backups"));
+        QVERIFY(textOf<QLabel>(window, "restorePlan").contains(QStringLiteral("labelled Backups")));
 
         service.releaseHeldScan = true;
         QVERIFY(waitForScan(window));
@@ -1554,6 +1556,7 @@ class GuiTests : public QObject {
         QTest::newRow("too-long-for-exfat") << QStringLiteral("TWELVECHARSX");
         QTest::newRow("umlaut") << QStringLiteral("Müll");
         QTest::newRow("trailing-space") << QStringLiteral("USB ");
+        QTest::newRow("markup") << QStringLiteral("<b>x</b>");
     }
 
     void refusesUnusableVolumeLabels()
@@ -1564,6 +1567,10 @@ class GuiTests : public QObject {
         QVERIFY(waitForScan(window));
         find<QLineEdit>(window, "volumeLabel")->setText(label);
         QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+        // The plan shows what was typed, never markup rendered from it.
+        auto *plan = find<QLabel>(window, "restorePlan");
+        QCOMPARE(plan->textFormat(), Qt::PlainText);
+        QVERIFY2(plan->text().contains(QStringLiteral("labelled ") + label), qPrintable(plan->text()));
         QVERIFY(textOf<QLabel>(window, "statusBadge").contains(QStringLiteral("volume label cannot be used")));
         QCOMPARE(service.restores.load(), 0);
     }

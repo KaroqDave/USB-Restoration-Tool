@@ -14,6 +14,9 @@ set(USBRESTORE_BUILD_LABEL "$ENV{USBRESTORE_BUILD_LABEL}" CACHE STRING "Label sh
 if(NOT USBRESTORE_BUILD_LABEL MATCHES "^[-+. A-Za-z0-9]*$")
     message(FATAL_ERROR "USBRESTORE_BUILD_LABEL may hold only letters, digits, spaces and -+.")
 endif()
+# Only the files that show it, so a new run number does not change every object file.
+set_property(SOURCE src/gui/main_window.cpp tests/test_gui.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS "USBRESTORE_BUILD_LABEL=\"${USBRESTORE_BUILD_LABEL}\"")
 
 if(NOT WIN32 AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     message(FATAL_ERROR
@@ -226,9 +229,7 @@ endfunction()
 # separators in the UI strings are compiled as the UTF-8 that QStringLiteral expects.
 function(usbrestore_configure target)
     target_include_directories(${target} PRIVATE src)
-    target_compile_definitions(${target} PRIVATE
-        USBRESTORE_APP_VERSION="${PROJECT_VERSION}"
-        USBRESTORE_BUILD_LABEL="${USBRESTORE_BUILD_LABEL}")
+    target_compile_definitions(${target} PRIVATE USBRESTORE_APP_VERSION="${PROJECT_VERSION}")
     if(WIN32)
         target_compile_definitions(${target} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
     endif()

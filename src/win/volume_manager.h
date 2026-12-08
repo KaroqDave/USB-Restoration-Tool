@@ -24,9 +24,8 @@ struct DriveLetterCalls {
     std::function<DWORD(const QString &root)> assign;
 };
 
-// Windows' automount can give the volume a letter between the check and the assignment, and
-// another device can take the chosen letter; both are retried until timeoutMs. Empty on failure,
-// with lastError and refusedRoot set to the last refusal, or ERROR_SUCCESS when no letter was free.
+// Automount can take the volume's letter first, or another device the chosen one; both retry.
+// On failure lastError is the last refusal, or ERROR_SUCCESS when no letter was free.
 QString
 assignDriveLetter(const DriveLetterCalls &calls, int timeoutMs, DWORD *lastError, QString *refusedRoot = nullptr);
 

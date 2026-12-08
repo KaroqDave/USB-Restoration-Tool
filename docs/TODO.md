@@ -27,6 +27,19 @@
 
 ## Recently completed
 
+- 2026-12-08: Final review. A stick pulled during the capacity check is no
+  longer called counterfeit (device presence is checked first; Windows'
+  `ERROR_GEN_FAILURE` is not a media error). The partition wait compares only
+  the disk sequence once the listing passes. The probe logs progress every 5 s
+  instead of each quarter, so a slow stick does not trip the 15 s stall notice.
+  The plan text updates during scans and shows typed text literally; the disk
+  list stays usable during scans. Probe messages, summary and progress moved
+  into `core/capacity_probe` for both backends; `BlockDevice::dropReadCache()`
+  replaces the flush flag; `isValidVolumeLabel` and duplicated helpers removed.
+  Left for after 2.0: one selection model in `MainWindow` instead of three
+  flags, the debounce timer as the pending state, one enabled-state function,
+  a shared poll helper for the wait loops, and a three-way partition check.
+
 - 2026-12-02: Release review. Background scans no longer disable the label
   field and options mid-edit; only Restore waits. A failed scan keeps the
   selection for the next good scan instead of logging the drive as removed.

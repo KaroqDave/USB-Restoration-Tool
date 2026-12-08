@@ -162,11 +162,6 @@ bool checkVolumeLabel(const QString &label, FileSystemType fileSystem, QString *
     return true;
 }
 
-bool isValidVolumeLabel(const QString &label, FileSystemType fileSystem)
-{
-    return checkVolumeLabel(label, fileSystem);
-}
-
 QString fileSystemTypeName(FileSystemType type)
 {
     for (const FileSystemNames &entry : FileSystemNamesTable) {

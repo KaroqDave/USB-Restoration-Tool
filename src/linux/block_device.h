@@ -31,8 +31,6 @@ class BlockDevice {
         Exclusive,
     };
 
-    enum class CacheInvalidation { BestEffort, Required };
-
     explicit BlockDevice(QString devicePath);
     ~BlockDevice();
 
@@ -70,10 +68,11 @@ class BlockDevice {
         quint32 sectorSize,
         QString *error = nullptr,
         QString *displayError = nullptr);
-    bool flush(
-        QString *error = nullptr,
-        QString *displayError = nullptr,
-        CacheInvalidation cacheInvalidation = CacheInvalidation::BestEffort);
+    bool flush(QString *error = nullptr, QString *displayError = nullptr);
+
+    // Unlike flush(), fails if the kernel keeps its cached copy, which a read-back would see instead
+    // of the drive.
+    bool dropReadCache(QString *error = nullptr, QString *displayError = nullptr);
 
     // errno of the last failed writeAt() or readAt(), 0 after a success; a stalled write counts as EIO.
     int lastIoErrorNumber() const { return m_lastIoError; }
