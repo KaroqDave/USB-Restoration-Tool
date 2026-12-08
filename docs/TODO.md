@@ -2,23 +2,13 @@
 
 ## Next
 
-2.0 is planned as one release PR. In order:
-
-1. Done: automatic drive detection (see below). Check it on Windows with a
-   real stick: plug, unplug and swap while a drive is selected.
-2. Done: user-chosen volume label (see below). Check on Windows that a lowercase
-   exFAT or NTFS label keeps its case and a FAT32 label comes out upper case.
-3. Done: Windows drive-letter and post-refresh volume races (see below). Only
-   the logic is tested; a real restore on Windows should confirm nothing else
-   changed.
-4. Done: capacity check (see below). The device-mapper test that fakes a
-   wrapping drive only runs where the kernel has device-mapper, as on the CI
-   runners. Try a restore of a genuine stick on Windows and note how long the
-   check takes.
-5. Test the pull request's preview build. Set the date on the changelog's
-   2.0.0 heading, merge the PR and tag the merged commit `v2.0.0`. The release
-   workflow builds and publishes the packages.
-
+- Merge pull request #17 and tag the merged commit `v2.0.0`. The release
+  workflow checks the tag against `PROJECT_VERSION`, takes the notes from the
+  README's "What's New in 2.0.0" and publishes the packages; the first push to
+  `main` also creates the `nightly` pre-release.
+- Optional: restore a disposable stick on Linux from the 2.0.0 `.deb` or
+  AppImage. Only CI has covered Linux so far, including the root and
+  device-mapper tests.
 - On Windows, run `./scripts/build-standalone.ps1` with `pwsh` from an unelevated
   shell. CI cannot cover this: its runners are elevated. Check that it writes
   `USB-Restoration-Tool-<version>.zip.sha256` beside the zip.
@@ -27,14 +17,20 @@
 
 ## Recently completed
 
+- 2026-12-08: Tested the 2.0.0 preview on Windows with a real stick: a full
+  restore, the capacity check ticked (65 s) and unticked (skipped), volume
+  labels (exFAT and NTFS keep their case, FAT32 came out as `STICK`, invalid
+  labels refused) and drive detection (plug, unplug, swap, typing during a
+  rescan). All passed.
+
 - 2026-12-08: The first Windows test of the preview spent 477 s in the
   capacity check (step 7) on one stick: about 480 scattered 64 KiB blocks,
   each forced to flash. The probe now writes about 40 to 90 blocks, Windows
   drops `FILE_FLAG_WRITE_THROUGH`, Linux writes through an `O_DIRECT` twin of
   the verified descriptor instead of the `O_SYNC` one, and one flush precedes
   the read-back. The check is optional: a checkbox, on by default and saved,
-  with the helper argument `--capacity-check on|off`. Re-test the timing on
-  the same stick.
+  with the helper argument `--capacity-check on|off`. The same stick then took
+  65 s (64755 ms).
 
 - 2026-12-08: Final review. A stick pulled during the capacity check is no
   longer called counterfeit (device presence is checked first; Windows'
