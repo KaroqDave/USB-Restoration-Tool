@@ -1,17 +1,34 @@
 #pragma once
 
+#include "core/capacity_probe.h"
 #include "core/restore_message.h"
 
 #include "core/disk.h"
 #include "core/safety.h"
+#include "platform/disk_service.h"
 
 #include <QString>
 
 #include <Windows.h>
 
 #include <cstdint>
+#include <functional>
 
 namespace usbrestore {
+
+// Errors the drive itself returns. A lingering volume's ACCESS_DENIED and a pulled stick's
+// GEN_FAILURE say nothing about its capacity.
+bool isMediaErrorCode(DWORD code);
+
+class RawWriteRetry {
+  public:
+    DWORD write(const std::function<DWORD(DWORD *)> &attempt, const std::function<void()> &wait, DWORD *written);
+    int notReadyRetries() const { return m_notReadyRetries; }
+
+  private:
+    bool m_writeAccepted = false;
+    int m_notReadyRetries = 0;
+};
 
 // Call verifyIdentity() before anything destructive: a disk number is not a stable device name.
 class RawDisk {
@@ -38,12 +55,22 @@ class RawDisk {
 
     bool setRaw(QString *error = nullptr, QString *displayError = nullptr);
 
+    // The ProbeCapacity step, once the disk has no volumes left. False on an I/O error, described by
+    // probeFailure and ioError; otherwise the verdict says whether the drive holds what it reports.
+    bool probeCapacity(
+        std::uint64_t diskSize,
+        quint32 sectorSize,
+        RestoreReporter &reporter,
+        CapacityVerdict *verdict,
+        CapacityProbeFailure *probeFailure,
+        RestoreMessage *ioError);
+
     // Removes whatever partition deletion through WMI could not, such as the whole-disk partition
     // Windows invents for a "superfloppy", and confirms Windows then lists no partition at all.
     bool replaceLayoutWithEmptyGpt(QString *error = nullptr, QString *displayError = nullptr);
 
     // Writes refused as NOT_READY and retried before the first one landed, so the log can say so.
-    int notReadyRetries() const { return m_notReadyRetries; }
+    int notReadyRetries() const { return m_writeRetry.notReadyRetries(); }
 
     // Windows writes the table itself, so unlike on Linux no table bytes are built here.
     bool createSinglePartition(
@@ -64,14 +91,14 @@ class RawDisk {
     bool createGptDisk(GUID *diskId, QString *error, QString *displayError = nullptr);
     bool writeZeros(
         std::uint64_t offset, std::uint64_t bytes, quint32 sectorSize, QString *error, QString *displayError = nullptr);
+    DWORD writeAt(HANDLE handle, std::uint64_t offset, const char *data, DWORD bytes, DWORD *written);
     bool layoutHasPartitions(bool *hasPartitions, QString *error, QString *displayError = nullptr) const;
     RestoreMessage lastError(const char *operation) const;
 
     quint32 m_diskNumber = 0;
     HANDLE m_handle = INVALID_HANDLE_VALUE;
     bool m_locked = false;
-    bool m_writeAccepted = false;
-    int m_notReadyRetries = 0;
+    RawWriteRetry m_writeRetry;
 };
 
 } // namespace usbrestore

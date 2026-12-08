@@ -7,6 +7,7 @@
 #include <QString>
 #include <QVector>
 
+#include <functional>
 #include <memory>
 
 namespace usbrestore {
@@ -19,6 +20,8 @@ struct RestoreRequest {
     RestoreGuard guard;
     // Resolved display language for the helper. Windows does not use it.
     Language displayLanguage = Language::English;
+    // Off skips the counterfeit check; the step is still reported so the plan keeps its shape.
+    bool checkCapacity = true;
 };
 
 struct RestoreResult {
@@ -45,7 +48,7 @@ class RestoreReporter {
 inline void reportPlannedStep(
     RestoreStepCounter &counter, RestoreReporter &reporter, RestoreStep step, const RestoreRequest &request)
 {
-    const auto message = restoreStepMessage(step, request.style, request.fileSystem);
+    const auto message = restoreStepMessage(step, request.style, request.fileSystem, request.checkCapacity);
     if (counter.advance(step) == 0) {
         Q_ASSERT_X(false, "reportPlannedStep", "restore step out of plan order");
         reporter.detail(QStringLiteral("Internal: \"%1\" is out of order in the restore plan.").arg(message.english));
@@ -62,6 +65,12 @@ enum class PrivilegeMode {
     None,
 };
 
+// Holds a device-change subscription; destroying it stops the callbacks.
+class DeviceWatch {
+  public:
+    virtual ~DeviceWatch() = default;
+};
+
 class DiskService {
   public:
     virtual ~DiskService() = default;
@@ -76,6 +85,10 @@ class DiskService {
 
     // A RestoreMessage, so a scan failure left on screen can follow a language change.
     virtual QVector<DiskInfo> listUsbDisks(RestoreMessage *error = nullptr) const = 0;
+
+    // `changed` runs on the calling thread, in bursts, and only prompts a rescan. Null when the
+    // platform cannot watch; Refresh still works.
+    virtual std::unique_ptr<DeviceWatch> watchDevices(std::function<void()> /*changed*/) const { return nullptr; }
 
     virtual bool refreshDisk(
         const DiskInfo &disk, DiskInfo *current, QString *error = nullptr, QString *displayError = nullptr) const = 0;

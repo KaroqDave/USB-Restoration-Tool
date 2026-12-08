@@ -19,6 +19,7 @@ namespace {
 constexpr int RefreshJobTimeoutMs = 60 * 1000;
 constexpr int DeleteJobTimeoutMs = 120 * 1000;
 constexpr int FormatJobTimeoutMs = 15 * 60 * 1000;
+constexpr int DriveLetterTimeoutMs = 10 * 1000;
 
 // From ntddvol.h, which the user-mode SDK headers leave out.
 constexpr DWORD IoctlVolumeIsOffline = CTL_CODE(IOCTL_VOLUME_BASE, 4, METHOD_BUFFERED, FILE_ANY_ACCESS);
@@ -439,51 +440,127 @@ QString VolumeManager::waitForVolumeOnDisk(
     return {};
 }
 
+QString assignDriveLetter(const DriveLetterCalls &calls, int timeoutMs, DWORD *lastError, QString *refusedRoot)
+{
+    QElapsedTimer timer;
+    timer.start();
+    DWORD refusal = ERROR_SUCCESS;
+    QString refused;
+    for (;;) {
+        const QString existing = calls.currentRoot();
+        if (!existing.isEmpty()) {
+            return existing;
+        }
+        const QString root = calls.freeRoot();
+        if (!root.isEmpty()) {
+            refusal = calls.assign(root);
+            if (refusal == ERROR_SUCCESS) {
+                return root;
+            }
+            refused = root;
+        }
+        if (timer.elapsed() >= timeoutMs) {
+            break;
+        }
+        QThread::msleep(250);
+    }
+    if (lastError) {
+        *lastError = refusal;
+    }
+    if (refusedRoot) {
+        *refusedRoot = refused;
+    }
+    return {};
+}
+
+namespace {
+
+bool isTransientVolumeQueryError(DWORD error)
+{
+    switch (error) {
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+    case ERROR_NOT_READY:
+    case ERROR_DEV_NOT_EXIST:
+    case ERROR_DEVICE_NOT_CONNECTED:
+    case ERROR_SHARING_VIOLATION:
+    case ERROR_LOCK_VIOLATION:
+    case ERROR_BUSY:
+        return true;
+    default:
+        return false;
+    }
+}
+
+} // namespace
+
+VolumeOwnershipResult waitForVolumeOwnership(const std::function<VolumeOwnershipResult()> &query, int timeoutMs)
+{
+    QElapsedTimer timer;
+    timer.start();
+    for (;;) {
+        const auto result = query();
+        if (result.ownership != VolumeOwnership::QueryFailed || !isTransientVolumeQueryError(result.errorCode) ||
+            timer.elapsed() >= timeoutMs) {
+            return result;
+        }
+        QThread::msleep(250);
+    }
+}
+
 QString VolumeManager::mountVolume(const QString &volumeName, QString *error, QString *displayError) const
 {
-    const QString existing = firstDriveRootForVolume(volumeName);
-    if (!existing.isEmpty()) {
-        return existing;
-    }
+    DriveLetterCalls calls;
+    calls.currentRoot = [&volumeName]() { return firstDriveRootForVolume(volumeName); };
+    calls.freeRoot = []() { return firstAvailableDriveLetter(GetLogicalDrives()); };
+    calls.assign = [&volumeName](const QString &root) -> DWORD {
+        if (SetVolumeMountPointW(
+                reinterpret_cast<LPCWSTR>(root.utf16()), reinterpret_cast<LPCWSTR>(volumeName.utf16()))) {
+            return ERROR_SUCCESS;
+        }
+        const DWORD code = GetLastError();
+        return code == ERROR_SUCCESS ? ERROR_GEN_FAILURE : code;
+    };
 
-    const QString mountPoint = firstAvailableDriveLetter(GetLogicalDrives());
-    if (mountPoint.isEmpty()) {
+    DWORD code = ERROR_SUCCESS;
+    QString refused;
+    const QString root = assignDriveLetter(calls, DriveLetterTimeoutMs, &code, &refused);
+    if (!root.isEmpty()) {
+        return root;
+    }
+    if (code == ERROR_SUCCESS) {
         setRestoreError(
             error,
             displayError,
             restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "No available drive letter was found.")));
         return {};
     }
-
-    if (!SetVolumeMountPointW(
-            reinterpret_cast<LPCWSTR>(mountPoint.utf16()), reinterpret_cast<LPCWSTR>(volumeName.utf16()))) {
-        const DWORD code = GetLastError();
-        setRestoreError(
-            error,
-            displayError,
-            windowsErrorDetails(
-                restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not mount the restored volume at %1"))
-                    .arg(mountPoint),
-                code));
-        return {};
-    }
-
-    return mountPoint;
+    setRestoreError(
+        error,
+        displayError,
+        windowsErrorDetails(
+            restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not mount the restored volume at %1"))
+                .arg(refused),
+            code));
+    return {};
 }
 
-bool VolumeManager::volumePathBelongsToDisk(
-    const QString &volumeName, quint32 diskNumber, QString *error, QString *displayError) const
+bool VolumeManager::confirmVolumeOnDisk(
+    const QString &volumeName, quint32 diskNumber, int timeoutMs, QString *error, QString *displayError) const
 {
-    DWORD code = ERROR_SUCCESS;
-    if (volumePathIsOnDisk(withoutTrailingSlash(volumeName), diskNumber, &code)) {
+    const QString path = withoutTrailingSlash(volumeName);
+    const auto result = waitForVolumeOwnership([&]() { return queryVolumeOwnership(path, diskNumber); }, timeoutMs);
+    if (result.ownership == VolumeOwnership::Matches) {
         return true;
     }
-    if (code != ERROR_SUCCESS) {
+    if (result.ownership == VolumeOwnership::QueryFailed) {
         setRestoreError(
             error,
             displayError,
             windowsErrorDetails(
-                restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not reopen the restored volume")), code));
+                restoreText(
+                    QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not verify which disk holds the restored volume")),
+                result.errorCode));
         return false;
     }
 
@@ -493,6 +570,27 @@ bool VolumeManager::volumePathBelongsToDisk(
         restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "The restored volume no longer belongs to disk %1."))
             .arg(diskNumber));
     return false;
+}
+
+bool verifyFormattedVolume(
+    const FormattedVolumeCalls &calls,
+    const QString &volumeName,
+    const QString &driveRoot,
+    const QString &fileSystem,
+    const QString &label)
+{
+    QString currentFileSystem;
+    QString currentLabel;
+    if (!calls.readInformation(volumeName, &currentFileSystem, &currentLabel) ||
+        currentFileSystem.compare(fileSystem, Qt::CaseInsensitive) != 0) {
+        return false;
+    }
+    if (currentLabel.compare(label, Qt::CaseInsensitive) != 0 && !calls.writeLabel(volumeName, label)) {
+        return false;
+    }
+    // A drive letter can be reassigned while format runs or while the label is being set.
+    return withoutTrailingSlash(normalizedVolumePath(calls.volumeAtDriveRoot(driveRoot))) ==
+           withoutTrailingSlash(normalizedVolumePath(volumeName));
 }
 
 bool VolumeManager::formatVolume(
@@ -538,7 +636,7 @@ bool VolumeManager::formatVolume(
         return false;
     }
 
-    if (!volumePathBelongsToDisk(volumeName, diskNumber, error, displayError)) {
+    if (!confirmVolumeOnDisk(volumeName, diskNumber, 0, error, displayError)) {
         return false;
     }
 
@@ -609,13 +707,12 @@ bool VolumeManager::formatVolume(
         return false;
     }
 
-    // Trust the filesystem served at the drive root, not the method's return value.
-    timer.restart();
-    while (timer.elapsed() < 60 * 1000) {
+    FormattedVolumeCalls calls;
+    calls.readInformation = [](const QString &name, QString *fileSystem, QString *label) {
         wchar_t volumeLabel[MAX_PATH + 1] = {};
         wchar_t fileSystemName[MAX_PATH + 1] = {};
-        if (GetVolumeInformationW(
-                reinterpret_cast<LPCWSTR>(driveRoot.utf16()),
+        if (!GetVolumeInformationW(
+                reinterpret_cast<LPCWSTR>(name.utf16()),
                 volumeLabel,
                 MAX_PATH,
                 nullptr,
@@ -623,16 +720,27 @@ bool VolumeManager::formatVolume(
                 nullptr,
                 fileSystemName,
                 MAX_PATH)) {
-            if (QString::fromWCharArray(fileSystemName).compare(formatName, Qt::CaseInsensitive) == 0) {
-                if (QString::fromWCharArray(volumeLabel).compare(label, Qt::CaseInsensitive) == 0) {
-                    return true;
-                }
-                // Formatted but the label did not take; retry it rather than fail the restore.
-                if (SetVolumeLabelW(
-                        reinterpret_cast<LPCWSTR>(driveRoot.utf16()), reinterpret_cast<LPCWSTR>(label.utf16()))) {
-                    return true;
-                }
-            }
+            return false;
+        }
+        *fileSystem = QString::fromWCharArray(fileSystemName);
+        *label = QString::fromWCharArray(volumeLabel);
+        return true;
+    };
+    calls.writeLabel = [this, diskNumber](const QString &name, const QString &newLabel) {
+        return confirmVolumeOnDisk(name, diskNumber, 0) &&
+               SetVolumeLabelW(reinterpret_cast<LPCWSTR>(name.utf16()), reinterpret_cast<LPCWSTR>(newLabel.utf16()));
+    };
+    calls.volumeAtDriveRoot = [](const QString &root) {
+        wchar_t name[MAX_PATH + 1] = {};
+        return GetVolumeNameForVolumeMountPointW(reinterpret_cast<LPCWSTR>(root.utf16()), name, MAX_PATH + 1)
+                   ? QString::fromWCharArray(name)
+                   : QString();
+    };
+
+    timer.restart();
+    while (timer.elapsed() < 60 * 1000) {
+        if (verifyFormattedVolume(calls, volumeName, driveRoot, formatName, label)) {
+            return true;
         }
         QThread::msleep(500);
     }

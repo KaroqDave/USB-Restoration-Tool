@@ -213,6 +213,7 @@ int main(int argc, char *argv[])
     request.style = parsed.style;
     request.fileSystem = parsed.fileSystem;
     request.volumeLabel = parsed.volumeLabel;
+    request.checkCapacity = parsed.checkCapacity;
     request.guard = guard;
 
     HelperReporter reporter;

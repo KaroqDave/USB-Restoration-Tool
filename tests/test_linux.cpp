@@ -1,5 +1,6 @@
 #include "linux/linux_disk_service.h"
 #include "linux/linux_restore.h"
+#include "linux/linux_device_watch.h"
 #include "linux/block_device.h"
 #include "linux/linux_enumerate.h"
 #include "core/partition_table.h"
@@ -9,6 +10,7 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QProcess>
 #include <QScopeGuard>
@@ -80,6 +82,12 @@ int attachScanningLoop(int backing, int sectorSize, QString *path)
         return -1;
     }
     return fd;
+}
+
+// The literal's embedded NULs included, its terminating one not.
+template <qsizetype N> QByteArray bytes(const char (&text)[N])
+{
+    return QByteArray(text, N - 1);
 }
 
 // In 512-byte units whatever the sector size, as sysfs reports it.
@@ -165,6 +173,24 @@ class LinuxTests : public QObject {
         QVERIFY(display.contains(QStringLiteral("schreibgeschützt")));
         QCOMPARE(reporter.steps, 0);
         QCOMPARE(QLocale(), locale);
+    }
+
+    // The GUI normalizes and checks the label, but the backend must not depend on that.
+    void refusesAnUnusableLabelBeforeAnyStep()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        RestoreRequest request;
+        request.disk.deviceId = dir.filePath(QStringLiteral("never-opened"));
+        request.disk.busType = UsbBusType;
+        request.disk.size = 32ull * 1024 * 1024 * 1024;
+        request.fileSystem = FileSystemType::Fat32;
+        request.volumeLabel = QStringLiteral("lowercase");
+        Reporter reporter;
+        QString english;
+        QVERIFY(!performLinuxRestore(request, reporter, nullptr, &english));
+        QVERIFY2(english.contains(QStringLiteral("letters A to Z")), qPrintable(english));
+        QCOMPARE(reporter.steps, 0);
     }
 
     void translatesThePrivilegeHint()
@@ -357,6 +383,208 @@ class LinuxTests : public QObject {
         QVERIFY(file.resize(MiB));
         QVERIFY(!loop.configure(file.handle(), MiB, MiB, 512, &error));
         QVERIFY(error.contains(QStringLiteral("outside")));
+    }
+
+    void recognisesBlockDeviceUevents_data()
+    {
+        QTest::addColumn<QByteArray>("message");
+        QTest::addColumn<bool>("block");
+        const QByteArray kernelDisk = bytes(
+            "add@/devices/virtual/block/loop3\0ACTION=add\0"
+            "DEVPATH=/devices/virtual/block/loop3\0SUBSYSTEM=block\0DEVNAME=loop3\0");
+        QTest::newRow("kernel-block") << kernelDisk << true;
+        QTest::newRow("kernel-usb") << bytes("add@/devices/usb1\0ACTION=add\0SUBSYSTEM=usb\0") << false;
+        QByteArray udev = bytes("libudev\0");
+        udev.append(QByteArray(32, '\x07'));
+        udev.append(bytes("ACTION=change\0SUBSYSTEM=block\0DEVTYPE=disk\0"));
+        QTest::newRow("udev-block") << udev << true;
+        QTest::newRow("last-pair-unterminated") << bytes("ACTION=add\0SUBSYSTEM=block") << true;
+        QTest::newRow("value-prefix") << bytes("SUBSYSTEM=blockdev\0") << false;
+        QTest::newRow("key-suffix") << bytes("XSUBSYSTEM=block\0") << false;
+        QTest::newRow("empty") << QByteArray() << false;
+    }
+
+    void recognisesBlockDeviceUevents()
+    {
+        QFETCH(QByteArray, message);
+        QFETCH(bool, block);
+        QCOMPARE(isBlockDeviceUevent(message), block);
+    }
+
+    void reportsDiskAndMountChanges()
+    {
+        if (!qEnvironmentVariableIsSet("USBRESTORE_TEST_LOOP")) {
+            QSKIP("Set USBRESTORE_TEST_LOOP=1 and run as root for disposable-image loop tests.");
+        }
+        QVERIFY(::geteuid() == 0);
+        int changes = 0;
+        const auto watch = watchLinuxDevices([&changes]() { ++changes; });
+        QVERIFY(watch);
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile image(dir.filePath(QStringLiteral("image")));
+        QVERIFY(image.open(QIODevice::ReadWrite));
+        QVERIFY(image.resize(8 * MiB));
+        QString diskPath;
+        const int fd = attachScanningLoop(image.handle(), 512, &diskPath);
+        QVERIFY(fd >= 0);
+        {
+            const auto release = qScopeGuard([fd]() {
+                ::ioctl(fd, LOOP_CLR_FD, 0);
+                ::close(fd);
+            });
+            QTRY_VERIFY_WITH_TIMEOUT(changes > 0, 5000);
+        }
+
+        changes = 0;
+        const QString mountPoint = dir.filePath(QStringLiteral("mnt"));
+        QVERIFY(QDir().mkpath(mountPoint));
+        QCOMPARE(::mount("tmpfs", mountPoint.toLocal8Bit().constData(), "tmpfs", 0, "size=1m"), 0);
+        const auto unmount = qScopeGuard([&mountPoint]() { ::umount(mountPoint.toLocal8Bit().constData()); });
+        QTRY_VERIFY_WITH_TIMEOUT(changes > 0, 5000);
+    }
+
+    // An unplugged or busy drive must not be called counterfeit; only errors the drive returns are.
+    void tellsMediaErrorsFromAMissingOrHeldDevice()
+    {
+        for (const int code : {EIO, ENOSPC, EREMOTEIO, ENODATA}) {
+            QVERIFY2(isMediaErrorNumber(code), qPrintable(QString::number(code)));
+        }
+        for (const int code : {0, ENODEV, ENXIO, EBUSY, EACCES, EPERM, EROFS, EBADF, EINVAL}) {
+            QVERIFY2(!isMediaErrorNumber(code), qPrintable(QString::number(code)));
+        }
+    }
+
+    void refusesToVerifyCapacityWhenTheReadCacheCannotBeCleared()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile image(dir.filePath(QStringLiteral("image")));
+        QVERIFY(image.open(QIODevice::ReadWrite));
+        QVERIFY(image.resize(8 * MiB));
+        image.close();
+
+        // A regular file accepts writes and fsync but does not support BLKFLSBUF.
+        BlockDevice device(image.fileName());
+        QString error;
+        QVERIFY2(device.open(BlockDevice::Access::Exclusive, &error), qPrintable(error));
+        DiskInfo disk;
+        disk.deviceId = image.fileName();
+        disk.size = 8 * MiB;
+        disk.sectorSize = 512;
+        Reporter reporter;
+        QVERIFY(!probeLinuxCapacity(device, disk, reporter, &error));
+        QVERIFY2(error.contains(QStringLiteral("Could not clear the read cache")), qPrintable(error));
+        QVERIFY(device.flush());
+    }
+
+    void passesAGenuineDriveThroughTheCapacityProbe()
+    {
+        if (!qEnvironmentVariableIsSet("USBRESTORE_TEST_LOOP")) {
+            QSKIP("Set USBRESTORE_TEST_LOOP=1 and run as root for disposable-image loop tests.");
+        }
+        QVERIFY(::geteuid() == 0);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile image(dir.filePath(QStringLiteral("image")));
+        QVERIFY(image.open(QIODevice::ReadWrite));
+        QVERIFY(image.resize(64 * MiB));
+        QString diskPath;
+        const int fd = attachScanningLoop(image.handle(), 512, &diskPath);
+        QVERIFY(fd >= 0);
+        const auto release = qScopeGuard([fd]() {
+            ::ioctl(fd, LOOP_CLR_FD, 0);
+            ::close(fd);
+        });
+
+        BlockDevice device(diskPath);
+        QString error;
+        QVERIFY2(device.open(BlockDevice::Access::Exclusive, &error), qPrintable(error));
+        DiskInfo disk;
+        disk.deviceId = diskPath;
+        disk.size = 64 * MiB;
+        disk.sectorSize = 512;
+        Reporter reporter;
+        QVERIFY2(probeLinuxCapacity(device, disk, reporter, &error), qPrintable(error));
+        const QString log = reporter.diagnostics.join(QLatin1Char('\n'));
+        QVERIFY2(log.contains(QStringLiteral("all intact")), qPrintable(log));
+        // Through the O_DIRECT twin, not one O_SYNC flush per block.
+        QVERIFY2(!log.contains(QStringLiteral("writes synchronously")), qPrintable(log));
+    }
+
+    // A 64 MiB device-mapper drive holding only 32 MiB. Its second half either maps back onto the
+    // first, as a wrapping controller does, or fails every access, as others do.
+    void refusesACounterfeitDriveThroughTheCapacityProbe_data()
+    {
+        QTest::addColumn<QString>("secondHalf");
+        QTest::newRow("wraps") << QStringLiteral("linear %2 0");
+        QTest::newRow("fails") << QStringLiteral("error");
+    }
+
+    void refusesACounterfeitDriveThroughTheCapacityProbe()
+    {
+        QFETCH(QString, secondHalf);
+        if (!qEnvironmentVariableIsSet("USBRESTORE_TEST_LOOP")) {
+            QSKIP("Set USBRESTORE_TEST_LOOP=1 and run as root for disposable-image loop tests.");
+        }
+        QVERIFY(::geteuid() == 0);
+        const QString dmsetup = systemTool(QStringLiteral("dmsetup"));
+        if (dmsetup.isEmpty()) {
+            QSKIP("dmsetup is not installed.");
+        }
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile image(dir.filePath(QStringLiteral("image")));
+        QVERIFY(image.open(QIODevice::ReadWrite));
+        QVERIFY(image.resize(32 * MiB));
+        QString loopPath;
+        const int fd = attachScanningLoop(image.handle(), 512, &loopPath);
+        QVERIFY(fd >= 0);
+        const auto release = qScopeGuard([fd]() {
+            ::ioctl(fd, LOOP_CLR_FD, 0);
+            ::close(fd);
+        });
+
+        const QString name = QStringLiteral("usbrestore-fake-%1").arg(::getpid());
+        const QString half = QString::number(32 * MiB / 512);
+        QProcess create;
+        create.start(dmsetup, {QStringLiteral("create"), name});
+        QVERIFY(create.waitForStarted());
+        create.write(QStringLiteral("0 %1 linear %2 0\n%1 %1 ")
+                         .append(secondHalf)
+                         .append(QLatin1Char('\n'))
+                         .arg(half, loopPath)
+                         .toLatin1());
+        create.closeWriteChannel();
+        QVERIFY(create.waitForFinished(15000));
+        if (create.exitCode() != 0) {
+            QSKIP(qPrintable(QStringLiteral("device-mapper is unavailable: %1")
+                                 .arg(QString::fromLocal8Bit(create.readAllStandardError()).trimmed())));
+        }
+        // udev probes the device after the test closes it; removing it mid-probe is refused as busy.
+        const auto remove = qScopeGuard([&dmsetup, &name]() {
+            QProcess::execute(QStringLiteral("udevadm"), {QStringLiteral("settle")});
+            QProcess::execute(dmsetup, {QStringLiteral("remove"), QStringLiteral("--retry"), name});
+        });
+        const QString fakePath = QStringLiteral("/dev/mapper/") + name;
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(fakePath), 5000);
+
+        QString error;
+        {
+            BlockDevice device(fakePath);
+            QVERIFY2(device.open(BlockDevice::Access::Exclusive, &error), qPrintable(error));
+            QCOMPARE(device.sizeInBytes(), std::uint64_t(64 * MiB));
+            DiskInfo disk;
+            disk.deviceId = fakePath;
+            disk.size = 64 * MiB;
+            disk.sectorSize = 512;
+            Reporter reporter;
+            QVERIFY(!probeLinuxCapacity(device, disk, reporter, &error));
+        }
+        QVERIFY2(error.contains(QStringLiteral("counterfeit"), Qt::CaseInsensitive), qPrintable(error));
+        QVERIFY2(error.contains(formatByteSize(32 * MiB)), qPrintable(error));
+        QVERIFY2(error.contains(QStringLiteral("no longer intact")), qPrintable(error));
     }
 
     // The errno a syscall reports is not what the person holding the drive needs.
@@ -748,7 +976,8 @@ class LinuxTests : public QObject {
             ::ioctl(scanningFd, LOOP_CLR_FD, 0);
             ::close(scanningFd);
         });
-        QTRY_COMPARE_WITH_TIMEOUT(firstPartitionStart(diskPath), quint64(2 * MiB / 512), 3000);
+        // Slow runners can take over 3 s to scan the table after the previous row released this loop number.
+        QTRY_COMPARE_WITH_TIMEOUT(firstPartitionStart(diskPath), quint64(2 * MiB / 512), 15000);
         // udev probing the old partition would hold it open and make BLKRRPART fail with EBUSY.
         QProcess::execute(QStringLiteral("udevadm"), {QStringLiteral("settle")});
 
@@ -802,10 +1031,30 @@ class LinuxTests : public QObject {
         std::uint64_t current = 0;
         QVERIFY(device.diskSequence(&current));
         QCOMPARE(sequence, current);
+        // Closing the writable descriptor makes udev re-read the table, removing and re-adding p1.
         device.close();
-        BlockDevice partition(diskPath + QStringLiteral("p1"));
-        QTRY_VERIFY_WITH_TIMEOUT(partition.open(BlockDevice::Access::Inspect, &error), 3000);
-        QVERIFY2(partition.verifyPartitionOf(QFileInfo(diskPath).fileName(), sequence, &error), qPrintable(error));
+        const QString diskName = QFileInfo(diskPath).fileName();
+        QString partitionPath;
+        QVERIFY2(waitForNewPartition(diskName, sequence, 15000, reporter, &partitionPath, &error), qPrintable(error));
+        QCOMPARE(partitionPath, diskPath + QStringLiteral("p1"));
+
+        // Waiting out udev must not wait out a disk that was swapped for another.
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(!waitForNewPartition(diskName, sequence + 1, 15000, reporter, nullptr, &error));
+        QVERIFY2(error.contains(QStringLiteral("different disk")), qPrintable(error));
+        QVERIFY2(timer.elapsed() < 10000, qPrintable(QString::number(timer.elapsed())));
+    }
+
+    void reportsPartitionThatNeverAppeared()
+    {
+        Reporter reporter;
+        QString error;
+        QString partitionPath;
+        QVERIFY(
+            !waitForNewPartition(QStringLiteral("usbrestore-test-missing"), 1, 0, reporter, &partitionPath, &error));
+        QVERIFY(partitionPath.isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("did not appear on /dev/usbrestore-test-missing")), qPrintable(error));
     }
 };
 

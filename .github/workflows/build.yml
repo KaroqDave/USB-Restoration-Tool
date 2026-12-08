@@ -7,6 +7,15 @@ on:
     branches: [main]
   workflow_dispatch:
 
+env:
+  # Shown beside the version so a preview is never mistaken for a release. Display only:
+  # see USBRESTORE_BUILD_LABEL in CMakeLists.txt. release.yml sets none.
+  USBRESTORE_BUILD_LABEL: >-
+    ${{ github.event_name == 'pull_request'
+      && format('PR {0} preview build {1}', github.event.pull_request.number, github.run_number)
+      || (github.ref == 'refs/heads/main' && format('nightly build {0}', github.run_number)
+      || format('dev build {0}', github.run_number)) }}
+
 jobs:
   # Pinned because clang-format releases disagree on some layouts; keep in step with docs/development.md.
   format:
@@ -31,6 +40,10 @@ jobs:
     uses: ./.github/workflows/rpm.yml
     with:
       artifact-name: usb-restoration-tool-rpm
+      build-label: ${{ github.event_name == 'pull_request'
+        && format('PR {0} preview build {1}', github.event.pull_request.number, github.run_number)
+        || (github.ref == 'refs/heads/main' && format('nightly build {0}', github.run_number)
+        || format('dev build {0}', github.run_number)) }}
 
   build-windows:
     runs-on: windows-latest
@@ -187,7 +200,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake clang libclang-rt-18-dev qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-translations-l10n gdisk fdisk exfatprogs dosfstools ntfs-3g e2fsprogs util-linux
+          sudo apt-get install -y cmake clang libclang-rt-18-dev qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-translations-l10n gdisk fdisk exfatprogs dosfstools ntfs-3g e2fsprogs util-linux dmsetup
 
       - name: Configure
         run: >
@@ -238,7 +251,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-translations-l10n dpkg-dev file exfatprogs dosfstools ntfs-3g e2fsprogs util-linux
+          sudo apt-get install -y cmake g++ qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-translations-l10n dpkg-dev file exfatprogs dosfstools ntfs-3g e2fsprogs util-linux dmsetup
 
       - name: Build .deb
         run: ./scripts/build-deb.sh
@@ -268,3 +281,121 @@ jobs:
             standalone/*.deb
             standalone/*.deb.sha256
           if-no-files-found: error
+
+  # Every green run of a pull request from this repository replaces the "preview-pr-N"
+  # pre-release, and every green push to main replaces "nightly", so a build can be
+  # downloaded and tried before it is released. A fork's build is never published here.
+  publish-preview:
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: [format, build-rpm, build-windows, build-windows-preset, build-linux, sanitizers, build-deb]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: preview-${{ github.event.pull_request.number || 'nightly' }}
+      queue: max
+
+    steps:
+      - name: Download the packages
+        uses: actions/download-artifact@v7
+        with:
+          pattern: usb-restoration-tool-*
+          path: assets
+          merge-multiple: true
+
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          LABEL: ${{ env.USBRESTORE_BUILD_LABEL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            tag="preview-pr-$PR_NUMBER"
+            title="Preview of pull request #$PR_NUMBER"
+            target="$PR_HEAD"
+            pr="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq '[.state, .head.sha] | join(" ")')"
+            read -r state current <<< "$pr"
+            if [ "$state" != open ]; then
+              echo "Pull request #$PR_NUMBER is closed; skipping preview."
+              exit 0
+            fi
+            source="pull request #$PR_NUMBER at $target, merged into main for the build"
+            lifetime="A successful build of the current pull request commit replaces this preview. It is deleted when the pull request closes."
+          else
+            tag="nightly"
+            title="Nightly build"
+            target="$GITHUB_SHA"
+            current="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+            source="main at $target"
+            lifetime="A successful build of the current main commit replaces this preview."
+          fi
+          # A slower run of an older commit must not replace a newer preview.
+          if [ "$current" != "$target" ]; then
+            echo "A newer commit ($current) superseded $target; not publishing."
+            exit 0
+          fi
+
+          {
+            echo "**A preview build, not a release.** Use it only on USB drives whose contents do not matter."
+            echo
+            echo "Built from $source by [this run]($RUN_URL). The app shows **$LABEL** beside its version."
+            echo
+            echo "| File | For |"
+            echo "| --- | --- |"
+            echo "| \`USB-Restoration-Tool-*.zip\` | Windows: extract and run \`usb-restoration-tool.exe\` |"
+            echo "| \`*.AppImage\` | Any Linux: \`chmod +x\`, then run it with \`sudo\` |"
+            echo "| \`*.deb\` | Ubuntu 24.04+, Debian 13+: \`sudo apt install ./<file>\` |"
+            echo "| \`*.rpm\` | Fedora 43+: \`sudo dnf install ./<file>\` |"
+            echo
+            echo "Each file has a \`.sha256\` beside it. The packages carry the upcoming version number, so"
+            echo "installing the real release of that version over a preview needs \`sudo apt reinstall\` or"
+            echo "\`sudo dnf reinstall\`. $lifetime"
+          } > notes.md
+
+          resource_exists() {
+            local response
+            if response="$(gh api "$1" --silent 2>&1)"; then
+              return 0
+            fi
+            if [[ "$response" == *"(HTTP 404)" || "$response" == *"(HTTP 404)"$'\n'* ]]; then
+              return 1
+            fi
+            printf '%s\n' "$response" >&2
+            exit 1
+          }
+
+          # The same deletion as in preview-cleanup.yml, which has no checkout to share a script from.
+          if resource_exists "repos/$GH_REPO/releases/tags/$tag"; then
+            gh release delete "$tag" --cleanup-tag --yes
+          # An interrupted publication can leave the tag without a release.
+          elif resource_exists "repos/$GH_REPO/git/ref/tags/$tag"; then
+            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$tag" --silent
+          fi
+          url="$(gh release create "$tag" assets/* \
+            --prerelease --latest=false --target "$target" --title "$title" --notes-file notes.md)"
+          echo "Published $url"
+
+          # One comment per pull request, edited on each publish, so the download is one click away.
+          if [ "$EVENT" = pull_request ]; then
+            marker="<!-- usbrestore-preview-build -->"
+            body="$marker
+          **Preview build ready:** [$title]($url) ($LABEL, commit ${target:0:7}).
+
+          Windows zip, AppImage, .deb and .rpm, each with a .sha256. Use it only on drives whose contents do not matter."
+            existing="$(gh api --paginate "repos/$GH_REPO/issues/$PR_NUMBER/comments?per_page=100" \
+              --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" \
+              | sed -n 1p)"
+            if [ -n "$existing" ]; then
+              gh api -X PATCH "repos/$GH_REPO/issues/comments/$existing" -f body="$body" > /dev/null
+            else
+              gh api -X POST "repos/$GH_REPO/issues/$PR_NUMBER/comments" -f body="$body" > /dev/null
+            fi
+          fi

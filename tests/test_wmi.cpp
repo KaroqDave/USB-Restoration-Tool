@@ -1,6 +1,8 @@
 #include "win/wmi.h"
+#include "win/windows_device_watch.h"
 #include "win/windows_disk_service.h"
 #include "win/raw_disk.h"
+#include "win/volume_manager.h"
 #include "win/windows_util.h"
 #include "platform/translations.h"
 
@@ -75,6 +77,13 @@ WmiObject storageJob(std::optional<quint32> state, std::optional<quint32> errorC
     return job;
 }
 
+struct StepCounter : RestoreReporter {
+    int steps = 0;
+    void step(const RestoreMessage &) override { ++steps; }
+    void detail(const QString &) override {}
+    bool cancelRequested() const override { return false; }
+};
+
 } // namespace
 
 class WmiTests : public QObject {
@@ -92,6 +101,83 @@ class WmiTests : public QObject {
         if (m_comInitialized) {
             CoUninitialize();
         }
+    }
+
+    // The window class outlives the first watch, so the second must reuse it.
+    void watchesDevicesMoreThanOnce()
+    {
+        for (int i = 0; i < 2; ++i) {
+            const auto watch = watchWindowsDevices([]() {});
+            QVERIFY(watch);
+        }
+    }
+
+    // A lingering volume refuses writes with ACCESS_DENIED, and a pulled stick often fails with
+    // GEN_FAILURE; neither may be read as a counterfeit running out.
+    void tellsMediaErrorsFromRefusedOrMissingDevices()
+    {
+        for (const DWORD code :
+             {DWORD(ERROR_IO_DEVICE),
+              DWORD(ERROR_CRC),
+              DWORD(ERROR_SECTOR_NOT_FOUND),
+              DWORD(ERROR_WRITE_FAULT),
+              DWORD(ERROR_READ_FAULT)}) {
+            QVERIFY2(isMediaErrorCode(code), qPrintable(QString::number(code)));
+        }
+        for (const DWORD code :
+             {DWORD(ERROR_SUCCESS),
+              DWORD(ERROR_ACCESS_DENIED),
+              DWORD(ERROR_GEN_FAILURE),
+              DWORD(ERROR_SHARING_VIOLATION),
+              DWORD(ERROR_LOCK_VIOLATION),
+              DWORD(ERROR_NOT_READY),
+              DWORD(ERROR_DEVICE_NOT_CONNECTED),
+              DWORD(ERROR_NO_SUCH_DEVICE),
+              DWORD(ERROR_FILE_NOT_FOUND)}) {
+            QVERIFY2(!isMediaErrorCode(code), qPrintable(QString::number(code)));
+        }
+    }
+
+    void retriesNotReadyOnlyUntilTheFirstRawWriteLands()
+    {
+        RawWriteRetry retry;
+        int attempts = 0;
+        int waits = 0;
+        DWORD written = 0;
+        const auto wait = [&]() { ++waits; };
+        const auto retryThenWrite = [&](DWORD *count) -> DWORD {
+            if (++attempts < 3) {
+                return ERROR_NOT_READY;
+            }
+            *count = 64 * 1024;
+            return ERROR_SUCCESS;
+        };
+        QCOMPARE(retry.write(retryThenWrite, wait, &written), DWORD(ERROR_SUCCESS));
+        QCOMPARE(written, DWORD(64 * 1024));
+        QCOMPARE(attempts, 3);
+        QCOMPARE(waits, 2);
+        QCOMPARE(retry.notReadyRetries(), 2);
+
+        const auto notReady = [](DWORD *) -> DWORD { return ERROR_NOT_READY; };
+        QCOMPARE(retry.write(notReady, wait, &written), DWORD(ERROR_NOT_READY));
+        QCOMPARE(written, DWORD(0));
+        QCOMPARE(waits, 2);
+    }
+
+    void boundsRawWriteRetriesAndRejectsOtherErrorsImmediately()
+    {
+        RawWriteRetry retry;
+        int waits = 0;
+        DWORD written = 0;
+        const auto wait = [&]() { ++waits; };
+        const auto denied = [](DWORD *) -> DWORD { return ERROR_ACCESS_DENIED; };
+        QCOMPARE(retry.write(denied, wait, &written), DWORD(ERROR_ACCESS_DENIED));
+        QCOMPARE(waits, 0);
+
+        const auto notReady = [](DWORD *) -> DWORD { return ERROR_NOT_READY; };
+        QCOMPARE(retry.write(notReady, wait, &written), DWORD(ERROR_NOT_READY));
+        QCOMPARE(waits, 10);
+        QCOMPARE(retry.notReadyRetries(), 10);
     }
 
     void translatesNativeErrorsWhileKeepingEnglishDiagnostics()
@@ -146,12 +232,7 @@ class WmiTests : public QObject {
 
     void refusesOversizedMbrBeforeAnyBackendStep()
     {
-        struct Reporter : RestoreReporter {
-            int steps = 0;
-            void step(const RestoreMessage &) override { ++steps; }
-            void detail(const QString &) override {}
-            bool cancelRequested() const override { return false; }
-        } reporter;
+        StepCounter reporter;
         Translations translations;
         QVERIFY(translations.load(Language::German));
         WindowsDiskService service;
@@ -167,6 +248,194 @@ class WmiTests : public QObject {
         QCOMPARE(reporter.steps, 0);
         QVERIFY(error.contains(QStringLiteral("MBR cannot address")));
         QVERIFY(displayError.contains(QStringLiteral("MBR kann eine Partition")));
+    }
+
+    // The GUI normalizes and checks the label, but the backend must not depend on that.
+    void refusesAnUnusableLabelBeforeAnyBackendStep()
+    {
+        StepCounter reporter;
+        WindowsDiskService service;
+        RestoreRequest request;
+        request.disk.deviceId = QStringLiteral("synthetic-review-device");
+        request.disk.size = 32ull * 1024 * 1024 * 1024;
+        request.disk.busType = UsbBusType;
+        request.disk.sectorSize = 512;
+        request.fileSystem = FileSystemType::Ntfs;
+        request.volumeLabel = QString(33, QLatin1Char('A'));
+        QString error;
+        QVERIFY(!service.restore(request, reporter, nullptr, &error));
+        QCOMPARE(reporter.steps, 0);
+        QVERIFY2(error.contains(QStringLiteral("at most 32")), qPrintable(error));
+    }
+
+    // Windows' automount gave the volume a letter between the check and the assignment.
+    void keepsTheLetterAutomountAssigned()
+    {
+        int assigns = 0;
+        QString current;
+        DriveLetterCalls calls;
+        calls.currentRoot = [&current]() { return current; };
+        calls.freeRoot = []() { return QStringLiteral("E:\\"); };
+        calls.assign = [&](const QString &) -> DWORD {
+            ++assigns;
+            current = QStringLiteral("E:\\");
+            return ERROR_DIR_NOT_EMPTY;
+        };
+        DWORD code = ERROR_GEN_FAILURE;
+        QCOMPARE(assignDriveLetter(calls, 5000, &code), QStringLiteral("E:\\"));
+        QCOMPARE(assigns, 1);
+    }
+
+    void movesOnWhenAnotherDeviceTakesTheLetter()
+    {
+        QString free = QStringLiteral("E:\\");
+        QStringList tried;
+        DriveLetterCalls calls;
+        calls.currentRoot = []() { return QString(); };
+        calls.freeRoot = [&free]() { return free; };
+        calls.assign = [&](const QString &root) -> DWORD {
+            tried.append(root);
+            if (root == QStringLiteral("E:\\")) {
+                free = QStringLiteral("F:\\");
+                return ERROR_DIR_NOT_EMPTY;
+            }
+            return ERROR_SUCCESS;
+        };
+        DWORD code = ERROR_GEN_FAILURE;
+        QCOMPARE(assignDriveLetter(calls, 5000, &code), QStringLiteral("F:\\"));
+        QCOMPARE(tried, QStringList({QStringLiteral("E:\\"), QStringLiteral("F:\\")}));
+    }
+
+    void reportsTheLastRefusedLetterAfterTheTimeout()
+    {
+        int assigns = 0;
+        DriveLetterCalls calls;
+        calls.currentRoot = []() { return QString(); };
+        calls.freeRoot = []() { return QStringLiteral("G:\\"); };
+        calls.assign = [&assigns](const QString &) -> DWORD {
+            ++assigns;
+            return ERROR_ACCESS_DENIED;
+        };
+        DWORD code = ERROR_SUCCESS;
+        QString refused;
+        QVERIFY(assignDriveLetter(calls, 600, &code, &refused).isEmpty());
+        QCOMPARE(code, static_cast<DWORD>(ERROR_ACCESS_DENIED));
+        QCOMPARE(refused, QStringLiteral("G:\\"));
+        QVERIFY(assigns >= 2);
+    }
+
+    void reportsWhenNoDriveLetterIsFree()
+    {
+        DriveLetterCalls calls;
+        calls.currentRoot = []() { return QString(); };
+        calls.freeRoot = []() { return QString(); };
+        calls.assign = [](const QString &) -> DWORD { return ERROR_SUCCESS; };
+        DWORD code = ERROR_GEN_FAILURE;
+        QVERIFY(assignDriveLetter(calls, 300, &code).isEmpty());
+        QCOMPARE(code, static_cast<DWORD>(ERROR_SUCCESS));
+    }
+
+    void waitsForAVolumeARefreshTookAway()
+    {
+        int attempts = 0;
+        const auto result = waitForVolumeOwnership(
+            [&attempts]() -> VolumeOwnershipResult {
+                ++attempts;
+                if (attempts == 1) {
+                    return {VolumeOwnership::QueryFailed, ERROR_FILE_NOT_FOUND};
+                }
+                if (attempts == 2) {
+                    return {VolumeOwnership::QueryFailed, ERROR_NOT_READY};
+                }
+                return {VolumeOwnership::Matches};
+            },
+            5000);
+        QCOMPARE(result.ownership, VolumeOwnership::Matches);
+        QCOMPARE(attempts, 3);
+    }
+
+    // Waiting out a refresh must not wait out a volume that answers for another disk.
+    void neverWaitsOutAVolumeOnAnotherDisk()
+    {
+        int attempts = 0;
+        QElapsedTimer timer;
+        timer.start();
+        const auto result = waitForVolumeOwnership(
+            [&attempts]() -> VolumeOwnershipResult {
+                return {++attempts == 1 ? VolumeOwnership::OtherDisk : VolumeOwnership::Matches};
+            },
+            10000);
+        QCOMPARE(result.ownership, VolumeOwnership::OtherDisk);
+        QCOMPARE(attempts, 1);
+        QVERIFY(timer.elapsed() < 5000);
+    }
+
+    void givesUpOnAVolumeThatNeverReopens()
+    {
+        int attempts = 0;
+        const auto result = waitForVolumeOwnership(
+            [&attempts]() -> VolumeOwnershipResult {
+                ++attempts;
+                return {VolumeOwnership::QueryFailed, ERROR_FILE_NOT_FOUND};
+            },
+            600);
+        QCOMPARE(result.ownership, VolumeOwnership::QueryFailed);
+        QCOMPARE(result.errorCode, DWORD(ERROR_FILE_NOT_FOUND));
+        QVERIFY(attempts >= 2);
+    }
+
+    void doesNotRetryAPermanentVolumeQueryFailure()
+    {
+        int attempts = 0;
+        const auto result = waitForVolumeOwnership(
+            [&attempts]() -> VolumeOwnershipResult {
+                ++attempts;
+                return {VolumeOwnership::QueryFailed, ERROR_ACCESS_DENIED};
+            },
+            10000);
+        QCOMPARE(result.ownership, VolumeOwnership::QueryFailed);
+        QCOMPARE(result.errorCode, DWORD(ERROR_ACCESS_DENIED));
+        QCOMPARE(attempts, 1);
+    }
+
+    void labelsOnlyTheVerifiedVolumeAndRejectsAReassignedLetter()
+    {
+        const QString volume = QStringLiteral("\\\\?\\Volume{verified}\\");
+        const QString root = QStringLiteral("E:\\");
+        const QString label = QStringLiteral("Backups");
+        QString readPath;
+        QString writtenPath;
+        QString checkedRoot;
+        QString currentLabel = QStringLiteral("USB");
+        QString mountedVolume = volume;
+        FormattedVolumeCalls calls;
+        calls.readInformation = [&](const QString &path, QString *fileSystem, QString *storedLabel) {
+            readPath = path;
+            *fileSystem = QStringLiteral("NTFS");
+            *storedLabel = currentLabel;
+            return true;
+        };
+        calls.writeLabel = [&](const QString &path, const QString &newLabel) {
+            writtenPath = path;
+            currentLabel = newLabel;
+            mountedVolume = QStringLiteral("\\\\?\\Volume{different}\\");
+            return true;
+        };
+        calls.volumeAtDriveRoot = [&](const QString &driveRoot) {
+            checkedRoot = driveRoot;
+            return mountedVolume;
+        };
+
+        QVERIFY(!verifyFormattedVolume(calls, volume, root, QStringLiteral("NTFS"), label));
+        QCOMPARE(readPath, volume);
+        QCOMPARE(writtenPath, volume);
+        QCOMPARE(currentLabel, label);
+        QCOMPARE(checkedRoot, root);
+
+        mountedVolume = volume.toUpper();
+        writtenPath.clear();
+        QVERIFY(verifyFormattedVolume(calls, volume, root, QStringLiteral("NTFS"), label));
+        QVERIFY(writtenPath.isEmpty());
     }
 
     void explainsDeviceFailuresInPlainLanguage()

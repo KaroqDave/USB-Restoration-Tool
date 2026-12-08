@@ -24,7 +24,10 @@ Keep enumeration and restore separate so the helper does not need the GUI or
 
 Any local process can invoke the helper. Caller-supplied identity fields are
 claims to check, never authoritative device facts. Partition style, filesystem
-and label express the requested operation and are validated before use.
+and label express the requested operation and are validated before use; the
+label is checked against the requested filesystem's length and case rules in
+`checkVolumeLabel()`. `--capacity-check on|off` chooses whether the counterfeit
+check runs; it is optional and means on when absent.
 
 Before restoring, the helper:
 
@@ -55,7 +58,7 @@ partition table is reread; the mapping is flushed and detached first. See [SECUR
 The GUI probes `--protocol-version` before authentication. The helper also emits
 a version line when it starts a restore. The line names the protocol version,
 the helper's application version, its step count and its first destructive
-step, for example `version 5 app 1.9.5 steps 10 destructive 5`. The GUI numbers
+step, for example `version 6 app 2.0.0 steps 11 destructive 5`. The GUI numbers
 the helper's steps and decides when unplugging is still safe from its own copy
 of the plan, so it rejects a different protocol or plan, naming both
 application versions. If the mismatch is detected during the run, the GUI sends

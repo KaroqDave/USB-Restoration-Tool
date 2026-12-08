@@ -37,7 +37,7 @@ RestoreMessage formatByteSizeMessage(std::uint64_t bytes)
     return RestoreMessage{formatByteSize(bytes), formatByteSize(bytes, TextMode::Display)};
 }
 
-RestoreMessage restoreStepMessage(RestoreStep step, PartitionStyle style, FileSystemType fileSystem)
+RestoreMessage restoreStepMessage(RestoreStep step, PartitionStyle style, FileSystemType fileSystem, bool checkCapacity)
 {
     switch (step) {
     case RestoreStep::VerifyDisk:
@@ -60,6 +60,12 @@ RestoreMessage restoreStepMessage(RestoreStep step, PartitionStyle style, FileSy
         return restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Deleting existing partition records"));
     case RestoreStep::LockDrive:
         return restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Locking the physical drive"));
+    case RestoreStep::ProbeCapacity:
+        return checkCapacity
+                   ? restoreText(
+                         QT_TRANSLATE_NOOP("usbrestore::Backend", "Checking that the drive holds what it reports"))
+                   : restoreText(
+                         QT_TRANSLATE_NOOP("usbrestore::Backend", "Skipping the capacity check, which is turned off"));
     case RestoreStep::ClearSignatures:
         return restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Clearing old MBR, GPT and ISO signatures"));
     case RestoreStep::ResetToRaw:
@@ -91,6 +97,7 @@ bool changesDiskContents(RestoreStep step)
 {
     switch (step) {
     case RestoreStep::DeletePartitions:
+    case RestoreStep::ProbeCapacity:
     case RestoreStep::ClearSignatures:
     case RestoreStep::ResetToRaw:
     case RestoreStep::WritePartitionTable:
@@ -124,6 +131,7 @@ const QVector<RestoreStep> &linuxRestorePlan()
         RestoreStep::IdentifyDevice,
         RestoreStep::Unmount,
         RestoreStep::OpenExclusive,
+        RestoreStep::ProbeCapacity,
         RestoreStep::ClearSignatures,
         RestoreStep::WritePartitionTable,
         RestoreStep::Format,
@@ -143,6 +151,7 @@ const QVector<RestoreStep> &windowsRestorePlan()
         RestoreStep::DetachDriveLetters,
         RestoreStep::DeletePartitions,
         RestoreStep::LockDrive,
+        RestoreStep::ProbeCapacity,
         RestoreStep::ClearSignatures,
         RestoreStep::ResetToRaw,
         RestoreStep::CreatePartition,

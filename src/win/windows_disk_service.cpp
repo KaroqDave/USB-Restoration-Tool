@@ -2,6 +2,7 @@
 
 #include "core/safety.h"
 #include "win/raw_disk.h"
+#include "win/windows_device_watch.h"
 #include "win/volume_manager.h"
 #include "win/windows_util.h"
 #include "win/wmi.h"
@@ -20,6 +21,8 @@ namespace {
 constexpr int NewVolumeTimeoutMs = 60 * 1000;
 // Windows removes a volume only after its partition has left the layout.
 constexpr int OldVolumeTimeoutMs = 30 * 1000;
+// A refresh can take the new volume away briefly; it is not waited for after it answers for another disk.
+constexpr int RefreshedVolumeTimeoutMs = 10 * 1000;
 constexpr std::uint64_t MaximumWindowsFat32VolumeBytes = 32ull * 1024ull * 1024ull * 1024ull;
 
 quint32 windowsFat32AllocationUnitSize(const DiskInfo &disk)
@@ -67,6 +70,11 @@ QString WindowsDiskService::privilegeHint() const
         "usbrestore::DiskService",
         "USB Restoration Tool needs Administrator permission to restore USB disks.\n\n"
         "Close this window and start the app again, approving the Windows permission prompt.");
+}
+
+std::unique_ptr<DeviceWatch> WindowsDiskService::watchDevices(std::function<void()> changed) const
+{
+    return watchWindowsDevices(std::move(changed));
 }
 
 QVector<DiskInfo> WindowsDiskService::listUsbDisks(RestoreMessage *error) const
@@ -167,8 +175,12 @@ bool WindowsDiskService::restore(
             &failure.english,
             &failure.display,
             [&](QString *text, TextMode mode) { return isSafeRestoreTarget(disk, request.guard, text, mode); }) ||
+        !checkRestoreError(
+            &failure.english,
+            &failure.display,
+            [&](QString *text, TextMode mode) { return canCreatePartitionLayout(request.style, disk, text, mode); }) ||
         !checkRestoreError(&failure.english, &failure.display, [&](QString *text, TextMode mode) {
-            return canCreatePartitionLayout(request.style, disk, text, mode);
+            return checkVolumeLabel(request.volumeLabel, request.fileSystem, text, mode);
         })) {
         return refuse();
     }
@@ -288,14 +300,45 @@ bool WindowsDiskService::restore(
         return false;
     }
 
+    // Retries happen only before the first raw write lands, in whichever step that is.
+    const auto noteNotReadyRetries = [&]() {
+        if (rawDisk.notReadyRetries() > 0) {
+            reporter.detail(QStringLiteral(
+                                "Retried the first write to disk %1 %2 time(s) after Windows refused it as not "
+                                "ready while removing the old volume.")
+                                .arg(disk.number)
+                                .arg(rawDisk.notReadyRetries()));
+        }
+    };
+
+    beginStep(RestoreStep::ProbeCapacity);
+    if (!request.checkCapacity) {
+        reporter.detail(QStringLiteral("Capacity check skipped: turned off for this restore"));
+    } else {
+        CapacityVerdict verdict;
+        CapacityProbeFailure probeFailure;
+        RestoreMessage ioError;
+        const bool probed =
+            rawDisk.probeCapacity(disk.size, disk.sectorSize, reporter, &verdict, &probeFailure, &ioError);
+        noteNotReadyRetries();
+        const QString name = disk.displayId.isEmpty() ? disk.deviceId : disk.displayId;
+        if (!probed) {
+            // A stick pulled mid-check fails with I/O errors too, but its handle no longer passes this.
+            probeFailure.mediaError = probeFailure.mediaError && rawDisk.verifyIdentity(disk);
+            reporter.detail(capacityProbeFailureDetail(probeFailure, ioError.english));
+            setRestoreError(error, displayError, capacityProbeFailureMessage(name, disk.size, probeFailure, ioError));
+            return false;
+        }
+        if (!verdict.genuine) {
+            setRestoreError(error, displayError, capacityProbeVerdictMessage(name, disk.size, verdict));
+            return false;
+        }
+    }
+
     beginStep(RestoreStep::ClearSignatures);
     const bool cleared = rawDisk.clearPartitionSignatures(disk.size, disk.sectorSize, error, displayError);
-    if (rawDisk.notReadyRetries() > 0) {
-        reporter.detail(QStringLiteral(
-                            "Retried the first write to disk %1 %2 time(s) after Windows refused it as not "
-                            "ready while removing the old volume.")
-                            .arg(disk.number)
-                            .arg(rawDisk.notReadyRetries()));
+    if (!request.checkCapacity) {
+        noteNotReadyRetries();
     }
     if (!cleared) {
         return false;
@@ -321,7 +364,8 @@ bool WindowsDiskService::restore(
 
     beginStep(RestoreStep::RefreshNewVolume);
     if (!volumes.refreshDisk(disk.number, &failure.english, &reporter, &failure.display) ||
-        !volumes.volumePathBelongsToDisk(volumeName, disk.number, &failure.english, &failure.display)) {
+        !volumes.confirmVolumeOnDisk(
+            volumeName, disk.number, RefreshedVolumeTimeoutMs, &failure.english, &failure.display)) {
         return failOperation(restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "verify the new volume")));
     }
 

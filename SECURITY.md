@@ -9,19 +9,8 @@ anything that could let code run with the privilege the tool holds.
 
 ## Supported Versions
 
-Only the current release line receives security fixes.
-
-| Version | Supported |
-| ------- | --------- |
-| 1.9.x   | Yes       |
-| 1.8.x   | No        |
-| 1.7.x   | No        |
-| 1.6.x   | No        |
-| 1.5.x   | No        |
-| 1.3.x   | No        |
-| 1.1.x   | No        |
-| 1.0.x   | No        |
-| 0.1.x   | No        |
+Only the major.minor line of the latest stable release receives security fixes.
+[Latest stable release](https://github.com/KaroqDave/USB-Restoration-Tool/releases/latest)
 
 ## Safety Model
 
@@ -91,6 +80,48 @@ sit on the target disk, and the extent check is repeated on that handle before
 it is locked and dismounted. Volumes with no drive letter, found through
 `FindFirstVolumeW`, go through the same checks. A volume that may still have a
 letter is left to the letter pass, so protected letters stay untouched.
+After formatting, the tool uses the verified volume GUID for label operations
+and checks that the reported drive letter still resolves to that volume.
+
+### Capacity check
+
+The capacity check looks for counterfeit drives that report more space than
+their flash holds. It runs before the final partition is created.
+
+- It runs after every check above, including the acknowledgement and the
+  identity re-check, and writes through the same verified handle the restore
+  uses: the exclusive Linux descriptor, or on Windows the open physical-drive
+  handle, which it tries to reopen uncached with `ReOpenFile`. On Windows the
+  check follows partition deletion, the empty GPT and the lock attempt.
+- It writes only inside the reported disk size: at most about 90 blocks of
+  64 KiB, under 6 MiB in all, on a power-of-two grid, at each smaller power
+  of two, and at the very end. Each block names its own offset and a random
+  number for this run. The writes are not forced to flash one by one; the tool
+  flushes once, reads the blocks back and compares them. On Linux they go
+  through a second, `O_DIRECT` descriptor reopened from the verified one
+  through `/proc/self/fd`, never the path, and the read cache must be dropped
+  before any block is read back.
+- The check is on by default. Turned off, the step is still reported, as
+  skipped, and nothing is written in it; the GUI passes the choice to the
+  Linux helper as `--capacity-check on|off`, and a missing value means on.
+- Cancelling is disabled before destructive work begins. That is the
+  capacity check on Linux and partition deletion on Windows.
+- A missing block or a block found at another offset stops the restore. The
+  message gives a capacity estimate when the samples support one. A write or
+  read that fails after earlier ones succeeded also stops it, and the message
+  says where the drive stopped working. That applies only to errors the drive
+  itself returns, such as an I/O error, and only while the drive is still
+  attached: a stick pulled mid-check fails with an I/O error too, so Linux
+  requires the device to still report its full size and Windows requires the
+  open handle to pass the identity check. A refused, busy or vanished device, a
+  failure on the first write and a failed flush are reported as the device
+  errors they are, so a volume Windows has not finished removing is never
+  mistaken for a counterfeit. The drive's
+  earlier contents are no longer intact, which the acknowledgement already covered.
+- The sample at the end can expose writes that a drive discards past its real
+  capacity. The power-of-two grid helps expose address wrapping when the wrap
+  size aligns with the sampled offsets. A passing result verifies the sampled
+  blocks. A full write-and-verify test checks the entire drive.
 
 ### Elevated-process hardening
 

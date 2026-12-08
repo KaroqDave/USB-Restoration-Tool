@@ -1,5 +1,6 @@
 #include "linux/linux_restore.h"
 
+#include "core/capacity_probe.h"
 #include "core/partition_table.h"
 #include "core/safety.h"
 #include "linux/block_device.h"
@@ -20,6 +21,9 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <memory>
+#include <cstring>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 
@@ -432,6 +436,134 @@ bool formatAndRereadPartitionTable(
     return true;
 }
 
+bool probeLinuxCapacity(
+    BlockDevice &device, const DiskInfo &disk, RestoreReporter &reporter, QString *error, QString *displayError)
+{
+    const CapacityProbe probe = planCapacityProbe(disk.size, disk.sectorSize);
+    if (probe.offsets.isEmpty()) {
+        reporter.detail(QStringLiteral("Capacity check skipped: %1 is too small to probe").arg(disk.deviceId));
+        return true;
+    }
+    // O_SYNC writes flushed the drive's cache after every scattered block, which on a cheap stick
+    // cost most of a second each; the twin defers that to the one flush before the read-back.
+    BlockDevice direct(disk.deviceId);
+    QString twinError;
+    BlockDevice *io = &device;
+    if (device.openDirectTwin(&direct, &twinError)) {
+        io = &direct;
+    } else {
+        reporter.detail(QStringLiteral("Capacity check writes synchronously: %1").arg(twinError));
+    }
+    const auto bytes = static_cast<qsizetype>(probe.blockBytes);
+    // O_DIRECT needs a buffer aligned to the logical block size; 4096 covers every supported one.
+    const std::unique_ptr<char, decltype(&std::free)> buffer(
+        static_cast<char *>(std::aligned_alloc(4096, probe.blockBytes)), &std::free);
+    if (!buffer) {
+        setRestoreError(
+            error,
+            displayError,
+            deviceErrorMessage(
+                restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not open %1")).arg(disk.deviceId), ENOMEM));
+        return false;
+    }
+
+    RestoreMessage ioError;
+    CapacityProbeDevice calls;
+    calls.write = [&](std::uint64_t offset, const QByteArray &block) {
+        std::memcpy(buffer.get(), block.constData(), static_cast<size_t>(bytes));
+        return io->writeAt(offset, QByteArray::fromRawData(buffer.get(), bytes), &ioError.english, &ioError.display);
+    };
+    calls.flush = [&]() {
+        return io->flush(&ioError.english, &ioError.display) && io->dropReadCache(&ioError.english, &ioError.display);
+    };
+    calls.read = [&](std::uint64_t offset, QByteArray *block) {
+        if (!io->readInto(offset, buffer.get(), bytes, &ioError.english, &ioError.display)) {
+            return false;
+        }
+        *block = QByteArray(buffer.get(), bytes);
+        return true;
+    };
+    calls.progress = capacityProbeProgressLog([&reporter](const QString &line) { reporter.detail(line); });
+
+    CapacityVerdict verdict;
+    CapacityProbeFailure failure;
+    if (!runCapacityProbe(probe, QRandomGenerator::system()->generate64(), calls, &verdict, &failure)) {
+        // An unplugged stick fails with EIO too, but afterwards reports no size.
+        failure.mediaError = isMediaErrorNumber(io->lastIoErrorNumber()) && device.sizeInBytes() == disk.size;
+        reporter.detail(capacityProbeFailureDetail(failure, ioError.english));
+        setRestoreError(error, displayError, capacityProbeFailureMessage(disk.deviceId, disk.size, failure, ioError));
+        return false;
+    }
+    reporter.detail(capacityProbeSummary(probe, verdict));
+    if (!verdict.genuine) {
+        setRestoreError(error, displayError, capacityProbeVerdictMessage(disk.deviceId, disk.size, verdict));
+        return false;
+    }
+    return true;
+}
+
+bool waitForNewPartition(
+    const QString &diskName,
+    std::uint64_t diskSequence,
+    int timeoutMs,
+    RestoreReporter &reporter,
+    QString *partitionPath,
+    QString *error,
+    QString *displayError)
+{
+    const QString path = devicePathFor(partitionNameFor(diskName, 1));
+    RestoreMessage lastError;
+    bool appeared = false;
+    QElapsedTimer timer;
+    timer.start();
+    qint64 lastWaitNote = 0;
+    while (true) {
+        if (QFileInfo::exists(path)) {
+            appeared = true;
+            // Reopened every attempt: a re-read can replace the node with a new device number.
+            BlockDevice partition(path);
+            if (partition.open(BlockDevice::Access::Inspect, &lastError.english, &lastError.display) &&
+                partition.verifyPartitionOf(diskName, std::nullopt, &lastError.english, &lastError.display)) {
+                // Compare only the sequence here: the listing just checked can vanish again mid re-read.
+                std::uint64_t actual = 0;
+                if (partition.diskSequence(&actual) && actual == diskSequence) {
+                    if (partitionPath) {
+                        *partitionPath = path;
+                    }
+                    return true;
+                }
+                // A different disk instance is final, and the full check names it.
+                if (!partition.verifyPartitionOf(diskName, diskSequence, error, displayError)) {
+                    return false;
+                }
+            }
+        }
+        if (timer.elapsed() >= timeoutMs) {
+            break;
+        }
+        QThread::msleep(250);
+        // Slow media can take tens of seconds, and silence reads as a stall.
+        if (timer.elapsed() - lastWaitNote >= 5000) {
+            lastWaitNote = timer.elapsed();
+            reporter.detail(QStringLiteral("Still waiting for %1 (%2 s)").arg(path).arg(lastWaitNote / 1000));
+        }
+    }
+
+    if (appeared) {
+        setRestoreError(error, displayError, lastError);
+        return false;
+    }
+    setRestoreError(
+        error,
+        displayError,
+        restoreText(QT_TRANSLATE_NOOP(
+                        "usbrestore::Backend",
+                        "The new partition did not appear on %1 within %2 seconds. Unplug the drive, "
+                        "plug it back in and run the restore again."))
+            .arg(devicePathFor(diskName), timeoutMs / 1000));
+    return false;
+}
+
 bool performLinuxRestore(
     const RestoreRequest &request,
     RestoreReporter &reporter,
@@ -440,8 +572,12 @@ bool performLinuxRestore(
     QString *displayError)
 {
     DiskInfo disk = request.disk;
-    if (!checkRestoreError(error, displayError, [&](QString *text, TextMode mode) {
-            return isSafeRestoreTarget(disk, request.guard, text, mode);
+    if (!checkRestoreError(
+            error,
+            displayError,
+            [&](QString *text, TextMode mode) { return isSafeRestoreTarget(disk, request.guard, text, mode); }) ||
+        !checkRestoreError(error, displayError, [&](QString *text, TextMode mode) {
+            return checkVolumeLabel(request.volumeLabel, request.fileSystem, text, mode);
         })) {
         return false;
     }
@@ -564,6 +700,13 @@ bool performLinuxRestore(
     }
 
     // No cancellation past here: a half-written table is worse than a finished one.
+    reportPlannedStep(steps, reporter, RestoreStep::ProbeCapacity, request);
+    if (!request.checkCapacity) {
+        reporter.detail(QStringLiteral("Capacity check skipped: turned off for this restore"));
+    } else if (!probeLinuxCapacity(device, disk, reporter, error, displayError)) {
+        return false;
+    }
+
     reportPlannedStep(steps, reporter, RestoreStep::ClearSignatures, request);
     const SignatureClearRange clear = signatureClearRange(disk.size, disk.sectorSize);
     if (clear.bytes == 0) {
@@ -616,34 +759,15 @@ bool performLinuxRestore(
     device.close();
 
     reportPlannedStep(steps, reporter, RestoreStep::WaitForPartition, request);
-    const QString diskName = QFileInfo(disk.deviceId).fileName();
-    const QString partitionPath = devicePathFor(partitionNameFor(diskName, 1));
-    QElapsedTimer timer;
-    timer.start();
-    qint64 lastWaitNote = 0;
-    while (!QFileInfo::exists(partitionPath) && timer.elapsed() < NewPartitionTimeoutMs) {
-        QThread::msleep(250);
-        // Slow media can take tens of seconds, and silence reads as a stall.
-        if (timer.elapsed() - lastWaitNote >= 5000) {
-            lastWaitNote = timer.elapsed();
-            reporter.detail(QStringLiteral("Still waiting for %1 (%2 s)").arg(partitionPath).arg(lastWaitNote / 1000));
-        }
-    }
-    if (!QFileInfo::exists(partitionPath)) {
-        setRestoreError(
+    QString partitionPath;
+    if (!waitForNewPartition(
+            QFileInfo(disk.deviceId).fileName(),
+            diskSequence,
+            NewPartitionTimeoutMs,
+            reporter,
+            &partitionPath,
             error,
-            displayError,
-            restoreText(QT_TRANSLATE_NOOP(
-                            "usbrestore::Backend",
-                            "The new partition did not appear on %1 within %2 seconds. Unplug the drive, "
-                            "plug it back in and run the restore again."))
-                .arg(disk.deviceId, NewPartitionTimeoutMs / 1000));
-        return false;
-    }
-
-    BlockDevice partition(partitionPath);
-    if (!partition.open(BlockDevice::Access::Inspect, error, displayError) ||
-        !partition.verifyPartitionOf(diskName, diskSequence, error, displayError)) {
+            displayError)) {
         return false;
     }
 

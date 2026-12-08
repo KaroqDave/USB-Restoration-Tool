@@ -130,9 +130,13 @@ bool runHelperRestore(
     QProcess process;
     process.setProgram(pkexec);
     process.setArguments(
-        QStringList{helper} +
-        buildRestoreArguments(
-            request.disk, request.style, request.fileSystem, request.volumeLabel, request.displayLanguage));
+        QStringList{helper} + buildRestoreArguments(
+                                  request.disk,
+                                  request.style,
+                                  request.fileSystem,
+                                  request.volumeLabel,
+                                  request.displayLanguage,
+                                  request.checkCapacity));
     // Merged channels would let mkfs output be read as a protocol line.
     process.setProcessChannelMode(QProcess::SeparateChannels);
     process.start();

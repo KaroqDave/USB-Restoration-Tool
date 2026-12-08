@@ -32,6 +32,19 @@ constexpr std::uint64_t WriteChunkBytes = 4ull * 1024ull * 1024ull;
 
 } // namespace
 
+bool isMediaErrorNumber(int errorNumber)
+{
+    switch (errorNumber) {
+    case EIO:
+    case ENOSPC:
+    case EREMOTEIO:
+    case ENODATA:
+        return true;
+    default:
+        return false;
+    }
+}
+
 RestoreMessage deviceErrorMessage(const RestoreMessage &context, int errorNumber)
 {
     // strerror() is a code the user cannot act on; these are the cases that
@@ -367,6 +380,7 @@ bool BlockDevice::writeAt(std::uint64_t offset, const QByteArray &data, QString 
                 continue;
             }
             const int errorNumber = errno;
+            m_lastIoError = errorNumber;
             setRestoreError(
                 error,
                 displayError,
@@ -376,6 +390,7 @@ bool BlockDevice::writeAt(std::uint64_t offset, const QByteArray &data, QString 
             return false;
         }
         if (result == 0) {
+            m_lastIoError = EIO;
             setRestoreError(
                 error,
                 displayError,
@@ -388,6 +403,7 @@ bool BlockDevice::writeAt(std::uint64_t offset, const QByteArray &data, QString 
         }
         written += result;
     }
+    m_lastIoError = 0;
     return true;
 }
 
@@ -424,6 +440,87 @@ bool BlockDevice::writeZeros(
     return true;
 }
 
+bool BlockDevice::readAt(
+    std::uint64_t offset, qsizetype bytes, QByteArray *data, QString *error, QString *displayError) const
+{
+    QByteArray buffer(bytes, Qt::Uninitialized);
+    if (!readInto(offset, buffer.data(), bytes, error, displayError)) {
+        return false;
+    }
+    *data = std::move(buffer);
+    return true;
+}
+
+bool BlockDevice::readInto(
+    std::uint64_t offset, char *data, qsizetype bytes, QString *error, QString *displayError) const
+{
+    if (m_fd < 0) {
+        setRestoreError(
+            error,
+            displayError,
+            restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "%1 is not open, so nothing could be read from it."))
+                .arg(m_devicePath));
+        return false;
+    }
+    qsizetype done = 0;
+    while (done < bytes) {
+        const ssize_t result = ::pread(
+            m_fd,
+            data + done,
+            static_cast<size_t>(bytes - done),
+            static_cast<off_t>(offset + static_cast<std::uint64_t>(done)));
+        if (result < 0 && errno == EINTR) {
+            continue;
+        }
+        if (result <= 0) {
+            const int errorNumber = result < 0 ? errno : EIO;
+            m_lastIoError = errorNumber;
+            setRestoreError(
+                error,
+                displayError,
+                deviceErrorMessage(
+                    restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not read from %1")).arg(m_devicePath),
+                    errorNumber));
+            return false;
+        }
+        done += result;
+    }
+    m_lastIoError = 0;
+    return true;
+}
+
+bool BlockDevice::openDirectTwin(BlockDevice *twin, QString *error, QString *displayError) const
+{
+    twin->close();
+    const auto refuse = [&](int errorNumber) {
+        setRestoreError(
+            error,
+            displayError,
+            deviceErrorMessage(
+                restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not open %1")).arg(m_devicePath),
+                errorNumber));
+        return false;
+    };
+    if (m_fd < 0) {
+        return refuse(EBADF);
+    }
+    // Through this descriptor, never the path, which could name another device by now.
+    const QByteArray self = QByteArrayLiteral("/proc/self/fd/") + QByteArray::number(m_fd);
+    const int fd = ::open(self.constData(), O_RDWR | O_DIRECT | O_CLOEXEC);
+    if (fd < 0) {
+        return refuse(errno);
+    }
+    struct stat mine = {};
+    struct stat theirs = {};
+    if (::fstat(m_fd, &mine) != 0 || ::fstat(fd, &theirs) != 0 || mine.st_dev != theirs.st_dev ||
+        mine.st_ino != theirs.st_ino || mine.st_rdev != theirs.st_rdev) {
+        ::close(fd);
+        return refuse(ESTALE);
+    }
+    twin->m_fd = fd;
+    return true;
+}
+
 bool BlockDevice::flush(QString *error, QString *displayError)
 {
     if (m_fd < 0) {
@@ -442,6 +539,22 @@ bool BlockDevice::flush(QString *error, QString *displayError)
     }
     // Drop the cached copy so the partition scan reads the new table, not the old one.
     ::ioctl(m_fd, BLKFLSBUF, 0);
+    return true;
+}
+
+bool BlockDevice::dropReadCache(QString *error, QString *displayError)
+{
+    if (m_fd < 0 || ::ioctl(m_fd, BLKFLSBUF, 0) != 0) {
+        const int errorNumber = m_fd < 0 ? EBADF : errno;
+        setRestoreError(
+            error,
+            displayError,
+            deviceErrorMessage(
+                restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not clear the read cache for %1"))
+                    .arg(m_devicePath),
+                errorNumber));
+        return false;
+    }
     return true;
 }
 

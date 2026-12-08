@@ -17,6 +17,9 @@ namespace usbrestore {
 // holding the drive, so it names the device, says what went wrong, and what to do next.
 RestoreMessage deviceErrorMessage(const RestoreMessage &context, int errorNumber);
 
+// Errors the drive itself returns, as opposed to the device being held, refused or gone.
+bool isMediaErrorNumber(int errorNumber);
+
 // The Linux counterpart of RawDisk.
 class BlockDevice {
   public:
@@ -67,6 +70,30 @@ class BlockDevice {
         QString *displayError = nullptr);
     bool flush(QString *error = nullptr, QString *displayError = nullptr);
 
+    // Unlike flush(), fails if the kernel keeps its cached copy, which a read-back would see instead
+    // of the drive.
+    bool dropReadCache(QString *error = nullptr, QString *displayError = nullptr);
+
+    // errno of the last failed writeAt() or readAt(), 0 after a success; a stalled write counts as EIO.
+    int lastIoErrorNumber() const { return m_lastIoError; }
+
+    bool readAt(
+        std::uint64_t offset,
+        qsizetype bytes,
+        QByteArray *data,
+        QString *error = nullptr,
+        QString *displayError = nullptr) const;
+    bool readInto(
+        std::uint64_t offset,
+        char *data,
+        qsizetype bytes,
+        QString *error = nullptr,
+        QString *displayError = nullptr) const;
+
+    // A second descriptor on this same open device, O_DIRECT instead of O_SYNC: writes skip the
+    // flush each O_SYNC write costs, yet still fail on the block that failed. Buffers must be aligned.
+    bool openDirectTwin(BlockDevice *twin, QString *error = nullptr, QString *displayError = nullptr) const;
+
     bool rereadPartitionTable(QString *error = nullptr, QString *displayError = nullptr);
 
   private:
@@ -75,6 +102,7 @@ class BlockDevice {
 
     QString m_devicePath;
     int m_fd = -1;
+    mutable int m_lastIoError = 0;
 };
 
 // Exposed so tests can check that loop-mapping errors do not blame the USB drive.

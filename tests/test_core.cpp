@@ -1,3 +1,4 @@
+#include "core/capacity_probe.h"
 #include "core/disk.h"
 #include "core/language.h"
 #include "core/partition_table.h"
@@ -6,6 +7,7 @@
 #include "core/safety.h"
 #include "platform/translations.h"
 
+#include <QHash>
 #include <QScopeGuard>
 #include <QTranslator>
 #include <QtTest/QtTest>
@@ -88,6 +90,65 @@ PartitionTableRequest tableRequestFor(std::uint64_t diskSize, quint32 sectorSize
     request.partitionGuid = QByteArray(16, '\x22');
     request.partitionName = QStringLiteral("USB");
     return request;
+}
+
+constexpr std::uint64_t GiB = 1024ull * 1024 * 1024;
+
+// A drive whose flash holds realBytes while it reports more. A wrapping controller stores
+// offset modulo realBytes; a dropping one ignores writes past realBytes and reads back zeros.
+struct SimulatedDrive {
+    // Fail: writes past realBytes report an I/O error, as some controllers do.
+    enum class Fault { None, Wrap, Drop, Fail };
+    Fault fault = Fault::None;
+    std::uint64_t realBytes = 0;
+    QHash<std::uint64_t, QByteArray> stored;
+    int writes = 0;
+    int failWriteAt = -1;
+    bool failFlush = false;
+
+    CapacityProbeDevice device()
+    {
+        CapacityProbeDevice device;
+        device.write = [this](std::uint64_t offset, const QByteArray &block) {
+            if (writes++ == failWriteAt || (fault == Fault::Fail && offset >= realBytes)) {
+                return false;
+            }
+            if (fault == Fault::Drop && offset >= realBytes) {
+                return true;
+            }
+            stored.insert(fault == Fault::Wrap ? offset % realBytes : offset, block);
+            return true;
+        };
+        device.flush = []() { return true; };
+        device.read = [this](std::uint64_t offset, QByteArray *block) {
+            const std::uint64_t physical = fault == Fault::Wrap ? offset % realBytes : offset;
+            *block = stored.value(physical, QByteArray(64 * 1024, '\0'));
+            if (fault == Fault::Drop && offset >= realBytes) {
+                *block = QByteArray(64 * 1024, '\0');
+            }
+            return true;
+        };
+        return device;
+    }
+};
+
+CapacityVerdict probeSimulatedDrive(
+    SimulatedDrive &drive,
+    std::uint64_t reportedBytes,
+    bool *completed = nullptr,
+    CapacityProbeFailure *failure = nullptr)
+{
+    const CapacityProbe probe = planCapacityProbe(reportedBytes, 512);
+    CapacityVerdict verdict;
+    CapacityProbeDevice device = drive.device();
+    if (drive.failFlush) {
+        device.flush = []() { return false; };
+    }
+    const bool ran = runCapacityProbe(probe, 0x1234567890ABCDEFull, device, &verdict, failure);
+    if (completed) {
+        *completed = ran;
+    }
+    return verdict;
 }
 
 } // namespace
@@ -1142,21 +1203,348 @@ class CoreTests : public QObject {
         QVERIFY(!isPlausibleDeviceNodePath(QString()));
     }
 
+    void plansCapacityProbesAcrossTheWholeDisk_data()
+    {
+        QTest::addColumn<quint64>("size");
+        QTest::addColumn<quint32>("sectorSize");
+        QTest::newRow("64 MiB") << quint64(64ull * 1024 * 1024) << quint32(512);
+        QTest::newRow("8 GiB 4Kn") << quint64(8 * GiB) << quint32(4096);
+        QTest::newRow("32 GB decimal") << quint64(32'000'000'000ull / 512 * 512) << quint32(512);
+        QTest::newRow("2 TiB") << quint64(2048 * GiB) << quint32(512);
+    }
+
+    void plansCapacityProbesAcrossTheWholeDisk()
+    {
+        QFETCH(quint64, size);
+        QFETCH(quint32, sectorSize);
+        const CapacityProbe probe = planCapacityProbe(size, sectorSize);
+        QCOMPARE(probe.blockBytes, 64ull * 1024);
+        QVERIFY2(
+            probe.offsets.size() > 32 && probe.offsets.size() <= 90, qPrintable(QString::number(probe.offsets.size())));
+        QCOMPARE(probe.offsets.first(), 0ull);
+        QCOMPARE(probe.offsets.last() + probe.blockBytes, size / sectorSize * sectorSize);
+        for (qsizetype index = 0; index < probe.offsets.size(); ++index) {
+            QCOMPARE(probe.offsets.at(index) % sectorSize, 0ull);
+            if (index > 0) {
+                QVERIFY(probe.offsets.at(index - 1) + probe.blockBytes <= probe.offsets.at(index));
+            }
+        }
+    }
+
+    void plansNoProbeForAnUnusableDisk()
+    {
+        QVERIFY(planCapacityProbe(128 * 1024, 512).offsets.isEmpty());
+        QVERIFY(planCapacityProbe(8 * GiB, 520).offsets.isEmpty());
+    }
+
+    void makesEveryProbeBlockDifferent()
+    {
+        const CapacityProbe probe = planCapacityProbe(8 * GiB, 512);
+        const QByteArray first = capacityProbeBlock(probe, probe.offsets.at(0), 1);
+        const QByteArray second = capacityProbeBlock(probe, probe.offsets.at(1), 1);
+        QCOMPARE(first.size(), 64 * 1024);
+        QCOMPARE(first, capacityProbeBlock(probe, probe.offsets.at(0), 1));
+        QVERIFY(first != second);
+        QVERIFY(first != capacityProbeBlock(probe, probe.offsets.at(0), 2));
+        // Past the header, no aligned eight bytes of two blocks agree, so a partial overwrite shows.
+        for (int index = 24; index < first.size(); index += 8) {
+            QVERIFY(first.mid(index, 8) != second.mid(index, 8));
+        }
+    }
+
+    void passesAGenuineDrive()
+    {
+        SimulatedDrive drive;
+        bool completed = false;
+        const CapacityVerdict verdict = probeSimulatedDrive(drive, 64 * GiB, &completed);
+        QVERIFY(completed);
+        QVERIFY(verdict.genuine);
+        QCOMPARE(verdict.usableBytes, 0ull);
+        QCOMPARE(verdict.lostBlocks + verdict.misplacedBlocks, 0);
+    }
+
+    void catchesADriveThatWrapsAround_data()
+    {
+        QTest::addColumn<quint64>("reported");
+        QTest::addColumn<quint64>("real");
+        QTest::newRow("64 GiB sold, 8 GiB real") << quint64(64 * GiB) << quint64(8 * GiB);
+        QTest::newRow("2 TiB sold, 32 GiB real") << quint64(2048 * GiB) << quint64(32 * GiB);
+        QTest::newRow("2 TiB sold, 4 GiB real") << quint64(2048 * GiB) << quint64(4 * GiB);
+        QTest::newRow("16 GiB sold, 8 GiB real") << quint64(16 * GiB) << quint64(8 * GiB);
+    }
+
+    void catchesADriveThatWrapsAround()
+    {
+        QFETCH(quint64, reported);
+        QFETCH(quint64, real);
+        SimulatedDrive drive;
+        drive.fault = SimulatedDrive::Fault::Wrap;
+        drive.realBytes = real;
+        const CapacityVerdict verdict = probeSimulatedDrive(drive, reported);
+        QVERIFY(!verdict.genuine);
+        QCOMPARE(verdict.usableBytes, real);
+        QVERIFY(verdict.misplacedBlocks > 0);
+    }
+
+    void catchesADriveThatDropsWritesPastItsSize()
+    {
+        SimulatedDrive drive;
+        drive.fault = SimulatedDrive::Fault::Drop;
+        drive.realBytes = 15'000'000'000ull;
+        const CapacityProbe probe = planCapacityProbe(64 * GiB, 512);
+        const CapacityVerdict verdict = probeSimulatedDrive(drive, 64 * GiB);
+        QVERIFY(!verdict.genuine);
+        QVERIFY(verdict.lostBlocks > 0);
+        QVERIFY(verdict.usableBytes >= drive.realBytes);
+        std::uint64_t widestGap = 0;
+        for (qsizetype index = 1; index < probe.offsets.size(); ++index) {
+            widestGap = qMax(widestGap, probe.offsets.at(index) - probe.offsets.at(index - 1));
+        }
+        QVERIFY(verdict.usableBytes - drive.realBytes <= widestGap);
+
+        const QString refusal = capacityProbeRefusal(QStringLiteral("/dev/sdx"), 64 * GiB, verdict);
+        QVERIFY2(refusal.contains(QStringLiteral("/dev/sdx")), qPrintable(refusal));
+        QVERIFY2(refusal.contains(formatByteSize(64 * GiB)), qPrintable(refusal));
+        QVERIFY2(refusal.contains(formatByteSize(verdict.usableBytes)), qPrintable(refusal));
+        QVERIFY2(refusal.contains(QStringLiteral("counterfeit")), qPrintable(refusal));
+    }
+
+    void refusesAnIsolatedCorruptSampleWithoutEstimatingCapacity_data()
+    {
+        QTest::addColumn<bool>("atEnd");
+        QTest::newRow("middle") << false;
+        QTest::newRow("end") << true;
+    }
+
+    void refusesAnIsolatedCorruptSampleWithoutEstimatingCapacity()
+    {
+        QFETCH(bool, atEnd);
+        constexpr std::uint64_t size = 8 * 1024 * 1024;
+        const CapacityProbe probe = planCapacityProbe(size, 512);
+        const auto corruptOffset = atEnd ? probe.offsets.last() : probe.offsets.at(probe.offsets.size() / 2);
+        CapacityProbeJudge judge(probe, 123);
+        for (const auto offset : probe.offsets) {
+            QByteArray block = capacityProbeBlock(probe, offset, 123);
+            if (offset == corruptOffset) {
+                block[32] = static_cast<char>(block.at(32) ^ 1);
+            }
+            judge.check(offset, block);
+        }
+        const CapacityVerdict verdict = judge.verdict();
+        QVERIFY(!verdict.genuine);
+        QCOMPARE(verdict.lostBlocks, 1);
+        QCOMPARE(verdict.usableBytes, 0ull);
+        QVERIFY(capacityProbeRefusal(QStringLiteral("/dev/sdx"), size, verdict)
+                    .contains(QStringLiteral("does not read back")));
+    }
+
+    // Even the first block failing has to produce a refusal that names no capacity.
+    void refusesADriveThatKeepsNothing()
+    {
+        SimulatedDrive drive;
+        drive.fault = SimulatedDrive::Fault::Drop;
+        drive.realBytes = 0;
+        const CapacityVerdict verdict = probeSimulatedDrive(drive, 8 * GiB);
+        QVERIFY(!verdict.genuine);
+        QCOMPARE(verdict.usableBytes, 0ull);
+        QVERIFY(capacityProbeRefusal(QStringLiteral("/dev/sdx"), 8 * GiB, verdict)
+                    .contains(QStringLiteral("does not read back")));
+    }
+
+    void explainsADriveThatFailsPastItsRealSize()
+    {
+        SimulatedDrive drive;
+        drive.fault = SimulatedDrive::Fault::Fail;
+        drive.realBytes = 16 * GiB;
+        bool completed = true;
+        CapacityProbeFailure failure;
+        probeSimulatedDrive(drive, 64 * GiB, &completed, &failure);
+        QVERIFY(!completed);
+        QCOMPARE(failure.stage, CapacityProbeFailure::Stage::Write);
+        QVERIFY(failure.afterSuccessfulIo);
+        QCOMPARE(failure.offset, 16 * GiB);
+        QCOMPARE(
+            capacityProbeFailureDetail(failure, QStringLiteral("I/O error")),
+            QStringLiteral("Capacity check stopped at byte %1: I/O error").arg(16 * GiB));
+
+        // Only the backend can tell a media error from a refused or vanished device.
+        const RestoreMessage ioError(QStringLiteral("Could not write to /dev/sdx: I/O error"));
+        QVERIFY(!suggestsCounterfeit(failure));
+        QCOMPARE(
+            capacityProbeFailureMessage(QStringLiteral("/dev/sdx"), 64 * GiB, failure, ioError).english,
+            ioError.english);
+        failure.mediaError = true;
+        QVERIFY(suggestsCounterfeit(failure));
+
+        const QString refusal =
+            capacityProbeFailureMessage(QStringLiteral("/dev/sdx"), 64 * GiB, failure, ioError).english;
+        QVERIFY2(refusal.contains(formatByteSize(16 * GiB)), qPrintable(refusal));
+        QVERIFY2(refusal.contains(QStringLiteral("Counterfeit")), qPrintable(refusal));
+        QVERIFY2(refusal.contains(QStringLiteral("no longer intact")), qPrintable(refusal));
+        QVERIFY2(
+            refusal.endsWith(QStringLiteral("Details: Could not write to /dev/sdx: I/O error")), qPrintable(refusal));
+    }
+
+    // Failing on the very first write, or on the host's flush, says nothing about the real size.
+    void blamesNoCapacityForAFirstWriteOrFlushFailure()
+    {
+        SimulatedDrive first;
+        first.failWriteAt = 0;
+        CapacityProbeFailure failure;
+        failure.afterSuccessfulIo = true;
+        probeSimulatedDrive(first, 8 * GiB, nullptr, &failure);
+        QVERIFY(!failure.afterSuccessfulIo);
+        QCOMPARE(failure.offset, 0ull);
+
+        SimulatedDrive flush;
+        flush.failFlush = true;
+        failure.afterSuccessfulIo = true;
+        bool completed = true;
+        probeSimulatedDrive(flush, 8 * GiB, &completed, &failure);
+        QVERIFY(!completed);
+        QCOMPARE(failure.stage, CapacityProbeFailure::Stage::Flush);
+        QVERIFY(!failure.afterSuccessfulIo);
+        // A flush has no block to point at.
+        QCOMPARE(
+            capacityProbeFailureDetail(failure, QStringLiteral("EIO")),
+            QStringLiteral("Capacity check could not flush its writes: EIO"));
+    }
+
+    // The GUI reads a quiet log as a stalled drive, so a long probe must log well inside 15 s.
+    void logsProbeProgressOnlyEverySoOften()
+    {
+        QStringList lines;
+        const auto progress = capacityProbeProgressLog([&lines](const QString &line) { lines.append(line); });
+        progress(1, 100);
+        QVERIFY(lines.isEmpty());
+        QTest::qWait(5100);
+        progress(2, 100);
+        progress(3, 100);
+        QCOMPARE(lines, QStringList({QStringLiteral("Capacity check: 2 of 100 block writes and reads done")}));
+        QTest::qWait(5100);
+        progress(100, 100);
+        QCOMPARE(lines.size(), 1);
+    }
+
+    void stopsTheProbeOnAWriteError()
+    {
+        SimulatedDrive drive;
+        drive.failWriteAt = 3;
+        bool completed = true;
+        probeSimulatedDrive(drive, 8 * GiB, &completed);
+        QVERIFY(!completed);
+        QCOMPARE(drive.writes, 4);
+    }
+
     // mkfs parses its own argv, so a label starting with "-" would read as an option.
     void refusesLabelsThatCouldBeReadAsOptions()
     {
-        QVERIFY(isValidVolumeLabel(QStringLiteral("USB")));
-        QVERIFY(isValidVolumeLabel(QStringLiteral("USB_1-2")));
-        QVERIFY(isValidVolumeLabel(QStringLiteral("11CHARSHERE")));
+        const auto valid = [](const char *label) {
+            return checkVolumeLabel(QString::fromUtf8(label), FileSystemType::ExFat);
+        };
+        QVERIFY(valid("USB"));
+        QVERIFY(valid("USB_1-2"));
+        QVERIFY(valid("11CHARSHERE"));
 
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("-f")));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("-f /dev/sda")));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("12CHARSHERE!")));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("TWELVECHARSX")));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral(" USB")));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("USB ")));
-        QVERIFY(!isValidVolumeLabel(QStringLiteral("USB;rm -rf")));
-        QVERIFY(!isValidVolumeLabel(QString()));
+        QVERIFY(!valid("-f"));
+        QVERIFY(!valid("-f /dev/sda"));
+        QVERIFY(!valid("12CHARSHERE!"));
+        QVERIFY(!valid("TWELVECHARSX"));
+        QVERIFY(!valid(" USB"));
+        QVERIFY(!valid("USB "));
+        QVERIFY(!valid("USB;rm -rf"));
+        QVERIFY(!valid(""));
+    }
+
+    void givesEachFileSystemItsOwnLabelLength_data()
+    {
+        QTest::addColumn<FileSystemType>("fileSystem");
+        QTest::addColumn<int>("maximum");
+        QTest::newRow("exfat") << FileSystemType::ExFat << 11;
+        QTest::newRow("fat32") << FileSystemType::Fat32 << 11;
+        QTest::newRow("ntfs") << FileSystemType::Ntfs << 32;
+        QTest::newRow("ext4") << FileSystemType::Ext4 << 16;
+    }
+
+    void givesEachFileSystemItsOwnLabelLength()
+    {
+        QFETCH(FileSystemType, fileSystem);
+        QFETCH(int, maximum);
+        QCOMPARE(maxVolumeLabelLength(fileSystem), maximum);
+        QVERIFY(checkVolumeLabel(QString(maximum, QLatin1Char('A')), fileSystem));
+        QVERIFY(!checkVolumeLabel(QString(maximum + 1, QLatin1Char('A')), fileSystem));
+
+        QString reason;
+        QVERIFY(!checkVolumeLabel(QString(maximum + 1, QLatin1Char('A')), fileSystem, &reason));
+        QVERIFY2(reason.contains(QString::number(maximum)), qPrintable(reason));
+        QVERIFY(!checkVolumeLabel(QStringLiteral("Stick ä"), fileSystem, &reason));
+        QVERIFY2(reason.contains(QStringLiteral("letters A to Z")), qPrintable(reason));
+        QVERIFY(!checkVolumeLabel(QString(), fileSystem, &reason));
+        QCOMPARE(reason, QStringLiteral("Enter a volume label."));
+    }
+
+    // Windows shows FAT labels in upper case, so the plan and confirmation must already say so.
+    void storesFat32LabelsInUpperCase()
+    {
+        QCOMPARE(normalizedVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::Fat32), QStringLiteral("STICK 1"));
+        QCOMPARE(normalizedVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::ExFat), QStringLiteral("Stick 1"));
+        QVERIFY(checkVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::ExFat));
+        QVERIFY(checkVolumeLabel(QStringLiteral("STICK 1"), FileSystemType::Fat32));
+        QVERIFY(!checkVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::Fat32));
+        QCOMPARE(defaultVolumeLabel(), QStringLiteral("USB"));
+    }
+
+    // Absent means on, so an older caller still gets the counterfeit check.
+    void carriesTheCapacityCheckChoiceToTheHelper()
+    {
+        const DiskInfo disk = healthyUsbDisk();
+        RestoreArguments parsed;
+        QString error;
+        QVERIFY2(
+            parseRestoreArguments(
+                buildRestoreArguments(
+                    disk, PartitionStyle::Gpt, FileSystemType::ExFat, QStringLiteral("USB"), Language::English, false),
+                &parsed,
+                &error),
+            qPrintable(error));
+        QVERIFY(!parsed.checkCapacity);
+
+        QStringList arguments =
+            buildRestoreArguments(disk, PartitionStyle::Gpt, FileSystemType::ExFat, QStringLiteral("USB"));
+        QVERIFY(parseRestoreArguments(arguments, &parsed, &error));
+        QVERIFY(parsed.checkCapacity);
+
+        const qsizetype flag = arguments.indexOf(QString::fromLatin1(CapacityCheckFlag));
+        QVERIFY(flag >= 0);
+        arguments.remove(flag, 2);
+        QVERIFY(parseRestoreArguments(arguments, &parsed, &error));
+        QVERIFY(parsed.checkCapacity);
+
+        arguments << QString::fromLatin1(CapacityCheckFlag) << QStringLiteral("maybe");
+        QVERIFY(!parseRestoreArguments(arguments, &parsed, &error));
+        QVERIFY2(error.startsWith(QStringLiteral("--capacity-check")), qPrintable(error));
+    }
+
+    // The helper re-checks the label against the filesystem it was asked for, not the longest one.
+    void parsesLabelsAgainstTheirFileSystem()
+    {
+        const DiskInfo disk = healthyUsbDisk();
+        const QString longLabel = QStringLiteral("Backups from 2026");
+        RestoreArguments parsed;
+        QString error;
+        QVERIFY2(
+            parseRestoreArguments(
+                buildRestoreArguments(disk, PartitionStyle::Gpt, FileSystemType::Ntfs, longLabel), &parsed, &error),
+            qPrintable(error));
+        QCOMPARE(parsed.volumeLabel, longLabel);
+
+        QVERIFY(!parseRestoreArguments(
+            buildRestoreArguments(disk, PartitionStyle::Gpt, FileSystemType::ExFat, longLabel), &parsed, &error));
+        QVERIFY2(error.startsWith(QStringLiteral("--label")), qPrintable(error));
+        QVERIFY(!parseRestoreArguments(
+            buildRestoreArguments(disk, PartitionStyle::Gpt, FileSystemType::Fat32, QStringLiteral("Stick")),
+            &parsed,
+            &error));
     }
 
     void refusesMalformedArguments()
@@ -1629,7 +2017,7 @@ class CoreTests : public QObject {
         QCOMPARE(version.kind, ProtocolLineKind::Version);
         QCOMPARE(version.version, RestoreProtocolVersion);
         QCOMPARE(version.appVersion, QStringLiteral("1.5.1"));
-        QCOMPARE(version.totalSteps, 10);
+        QCOMPARE(version.totalSteps, 11);
         QCOMPARE(version.firstDestructiveStep, 5);
 
         const ProtocolLine step = parseProtocolLine(encodeStepLine(3, 10, QStringLiteral("Formatting as exFAT")));
@@ -1798,9 +2186,11 @@ class CoreTests : public QObject {
     {
         const QVector<RestoreStep> &plan = linuxRestorePlan();
         QVERIFY(plan.indexOf(RestoreStep::Format) < plan.indexOf(RestoreStep::RereadPartitionTable));
-        QCOMPARE(plan.size(), 10);
+        QCOMPARE(plan.size(), 11);
         QCOMPARE(firstDestructiveStepOf(plan), 5);
-        QCOMPARE(plan.at(4), RestoreStep::ClearSignatures);
+        // The capacity probe writes, so it is the boundary, and it runs before anything is cleared.
+        QCOMPARE(plan.at(4), RestoreStep::ProbeCapacity);
+        QCOMPARE(plan.at(5), RestoreStep::ClearSignatures);
         QCOMPARE(plan.first(), RestoreStep::VerifyDisk);
         QCOMPARE(plan.last(), RestoreStep::Complete);
     }
@@ -1808,9 +2198,12 @@ class CoreTests : public QObject {
     void pinsTheWindowsRestorePlan()
     {
         const QVector<RestoreStep> &plan = windowsRestorePlan();
-        QCOMPARE(plan.size(), 14);
+        QCOMPARE(plan.size(), 15);
         QCOMPARE(firstDestructiveStepOf(plan), 5);
         QCOMPARE(plan.at(4), RestoreStep::DeletePartitions);
+        // Only once Windows has no volume on the disk left to refuse a raw write.
+        QCOMPARE(plan.at(6), RestoreStep::ProbeCapacity);
+        QCOMPARE(plan.at(7), RestoreStep::ClearSignatures);
         QCOMPARE(plan.first(), RestoreStep::VerifyDisk);
         QCOMPARE(plan.last(), RestoreStep::Complete);
         // The last step before the boundary; it only edits the mount manager's database.
@@ -1822,6 +2215,7 @@ class CoreTests : public QObject {
     {
         for (const RestoreStep step :
              {RestoreStep::DeletePartitions,
+              RestoreStep::ProbeCapacity,
               RestoreStep::ClearSignatures,
               RestoreStep::ResetToRaw,
               RestoreStep::WritePartitionTable,

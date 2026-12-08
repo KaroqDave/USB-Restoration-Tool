@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QLineEdit>
 #include <QDir>
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
@@ -151,7 +152,10 @@ class ExampleService : public DiskService {
     int outcome = 0;
     RestoreRequest received;
     DiskInfo disk = exampleDisk();
+    QVector<DiskInfo> leadingDisks;
     QVector<DiskInfo> extraDisks;
+    bool watchesDevices = false;
+    mutable std::function<void()> deviceChanged;
     mutable int formatChecks = 0;
     mutable std::atomic_int scans{0};
     bool diskPresent = true;
@@ -174,7 +178,16 @@ class ExampleService : public DiskService {
             QThread::msleep(1);
         }
         *error = scanError;
-        return diskPresent && scanError.english.isEmpty() ? QVector<DiskInfo>{disk} + extraDisks : QVector<DiskInfo>{};
+        return diskPresent && scanError.english.isEmpty() ? leadingDisks + QVector<DiskInfo>{disk} + extraDisks
+                                                          : QVector<DiskInfo>{};
+    }
+    std::unique_ptr<DeviceWatch> watchDevices(std::function<void()> changed) const override
+    {
+        if (!watchesDevices) {
+            return nullptr;
+        }
+        deviceChanged = std::move(changed);
+        return std::make_unique<DeviceWatch>();
     }
     bool refreshDisk(const DiskInfo &, DiskInfo *refreshedDisk, QString *, QString * = nullptr) const override
     {
@@ -182,7 +195,8 @@ class ExampleService : public DiskService {
         return true;
     }
     RestoreGuard restoreGuard() const override { return {}; }
-    QVector<FileSystemType> supportedFileSystems() const override { return {FileSystemType::ExFat}; }
+    QVector<FileSystemType> fileSystems{FileSystemType::ExFat};
+    QVector<FileSystemType> supportedFileSystems() const override { return fileSystems; }
     bool canFormatFileSystem(FileSystemType, const DiskInfo &, QString *, QString * = nullptr) const override
     {
         ++formatChecks;
@@ -568,6 +582,196 @@ class GuiTests : public QObject {
         QVERIFY(!textOf<QLabel>(window, "statusBadge").contains(scanning));
         QCOMPARE(service.restores.load(), 0);
         window.close();
+    }
+
+    void rescansOnceAfterABurstOfDeviceChanges()
+    {
+        ExampleService service;
+        service.watchesDevices = true;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        QVERIFY(service.deviceChanged);
+        QCOMPARE(service.scans.load(), 1);
+        QVERIFY(textOf<QLabel>(window, "diskCount").contains(QStringLiteral("1 USB disk")));
+
+        service.diskPresent = false;
+        for (int i = 0; i < 5; ++i) {
+            service.deviceChanged();
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 2, 5000);
+        QVERIFY(waitForScan(window));
+        QTest::qWait(1500);
+        QCOMPARE(service.scans.load(), 2);
+        QVERIFY(textOf<QLabel>(window, "diskCount").contains(QStringLiteral("it will appear here")));
+    }
+
+    void asksForRefreshWhenDevicesCannotBeWatched()
+    {
+        ExampleService service;
+        service.diskPresent = false;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        QVERIFY(!service.deviceChanged);
+        QVERIFY(textOf<QLabel>(window, "diskCount").contains(QStringLiteral("select Refresh")));
+    }
+
+    // A mount elsewhere on the system can start a scan while the user is typing a label.
+    void keepsTheSettingsEditableDuringABackgroundScan()
+    {
+        ExampleService service;
+        service.watchesDevices = true;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        window.show();
+        auto *label = find<QLineEdit>(window, "volumeLabel");
+        auto *restore = find<QPushButton>(window, "restoreUsb");
+        label->setText(QStringLiteral("Back"));
+        QVERIFY(restore->isEnabled());
+
+        service.holdScan = true;
+        const auto release = qScopeGuard([&service]() { service.releaseHeldScan = true; });
+        service.deviceChanged();
+        QTRY_VERIFY_WITH_TIMEOUT(window.isScanning(), 5000);
+        QVERIFY(label->isEnabled());
+        QVERIFY(find<QComboBox>(window, "fileSystem")->isEnabled());
+        QVERIFY(find<QListWidget>(window, "diskList")->isEnabled());
+        QVERIFY(!restore->isEnabled());
+        QTest::keyClicks(label, QStringLiteral("ups"));
+        QCOMPARE(label->text(), QStringLiteral("Backups"));
+        QVERIFY(textOf<QLabel>(window, "restorePlan").contains(QStringLiteral("labelled Backups")));
+
+        service.releaseHeldScan = true;
+        QVERIFY(waitForScan(window));
+        QVERIFY(restore->isEnabled());
+        QCOMPARE(label->text(), QStringLiteral("Backups"));
+    }
+
+    // A failed scan lists nothing; that must not read as the selected drive being unplugged.
+    void holdsTheSelectionThroughAFailedScan()
+    {
+        ExampleService service;
+        service.watchesDevices = true;
+        DiskInfo second = exampleDisk();
+        second.deviceId = QStringLiteral("/dev/second");
+        second.name = QStringLiteral("Second Flash Drive");
+        service.extraDisks = {second};
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        auto *list = find<QListWidget>(window, "diskList");
+        list->setCurrentRow(1);
+
+        service.scanError = RestoreMessage(QStringLiteral("Example scan failure"));
+        service.deviceChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 2, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(list->count(), 0);
+        QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+        QVERIFY(!window.findChild<QTextEdit *>()->toPlainText().contains(QStringLiteral("no longer attached")));
+
+        service.scanError = RestoreMessage();
+        service.deviceChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 3, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(list->currentRow(), 1);
+        QVERIFY(textOf<QLabel>(window, "detailTitle").contains(QStringLiteral("Second Flash Drive")));
+    }
+
+    void keepsTheSelectedDiskWhenAnotherIsPluggedIn()
+    {
+        ExampleService service;
+        service.watchesDevices = true;
+        DiskInfo second = exampleDisk();
+        second.deviceId = QStringLiteral("/dev/second");
+        second.name = QStringLiteral("Second Flash Drive");
+        service.extraDisks = {second};
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        auto *list = find<QListWidget>(window, "diskList");
+        QCOMPARE(list->currentRow(), 0);
+        list->setCurrentRow(1);
+
+        DiskInfo third = exampleDisk();
+        third.deviceId = QStringLiteral("/dev/third");
+        third.name = QStringLiteral("Third Flash Drive");
+        service.leadingDisks = {third};
+        service.deviceChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 2, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(list->count(), 3);
+        QCOMPARE(list->currentRow(), 2);
+        QVERIFY(textOf<QLabel>(window, "detailTitle").contains(QStringLiteral("Second Flash Drive")));
+    }
+
+    // A replacement stick can take the removed one's device name between two scans.
+    void neverMovesTheSelectionOntoADifferentDrive()
+    {
+        ExampleService service;
+        service.watchesDevices = true;
+        service.disk.serialNumber = QStringLiteral("FIRST");
+        DiskInfo other = exampleDisk();
+        other.deviceId = QStringLiteral("/dev/other");
+        service.extraDisks = {other};
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        window.show();
+        auto *list = find<QListWidget>(window, "diskList");
+        QCOMPARE(list->currentRow(), 0);
+
+        service.disk.serialNumber = QStringLiteral("SECOND");
+        service.deviceChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 2, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(list->count(), 2);
+        QCOMPARE(list->currentRow(), -1);
+        QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+        QCOMPARE(textOf<QLabel>(window, "detailTitle"), QStringLiteral("No disk selected"));
+
+        service.deviceChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 3, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(list->currentRow(), -1);
+        QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+
+        find<QPushButton>(window, "refreshDisks")->setFocus();
+        list->setFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(list->hasFocus());
+        QCOMPARE(list->currentRow(), 0);
+        QVERIFY(list->selectedItems().isEmpty());
+        QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+
+        QEvent languageChange(QEvent::LanguageChange);
+        QCoreApplication::sendEvent(&window, &languageChange);
+        QVERIFY(list->selectedItems().isEmpty());
+        QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+
+        list->setCurrentRow(1);
+        service.deviceChanged();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 4, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(list->currentRow(), 1);
+        QVERIFY(find<QPushButton>(window, "restoreUsb")->isEnabled());
+    }
+
+    void waitsForTheRestoreDialogBeforeRescanning()
+    {
+        ExampleService service;
+        service.watchesDevices = true;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        window.show();
+        QVERIFY(QMetaObject::invokeMethod(&window, "startRestore", Qt::DirectConnection));
+        auto *dialog = window.findChild<RestoreDialog *>();
+        QVERIFY(dialog);
+        QVERIFY(dialog->isVisible());
+
+        service.deviceChanged();
+        QTest::qWait(1500);
+        QCOMPARE(service.scans.load(), 1);
+
+        dialog->findChild<QPushButton *>(QStringLiteral("cancelRestore"))->click();
+        QTRY_COMPARE_WITH_TIMEOUT(service.scans.load(), 2, 5000);
+        QVERIFY(waitForScan(window));
+        QCOMPARE(service.restores.load(), 0);
     }
 
     void retranslatesScanFailuresWithoutRescanning_data()
@@ -1041,7 +1245,7 @@ class GuiTests : public QObject {
         confirmErase(dialog);
         dialog.show();
         for (int step = 1; step <= firstDestructiveStepOf(linuxRestorePlan()); ++step) {
-            dialog.setProgress(step, 10, QStringLiteral("Writing"));
+            dialog.setProgress(step, linuxRestorePlan().size(), QStringLiteral("Writing"));
         }
         QTest::keyClick(&dialog, Qt::Key_Escape);
         QVERIFY(dialog.isVisible());
@@ -1154,8 +1358,8 @@ class GuiTests : public QObject {
         RestoreDialog dialog(exampleRequest(), linuxRestorePlan());
         confirmErase(dialog);
         dialog.show();
-        dialog.setProgress(1, 10, QStringLiteral("Checking"));
-        dialog.setProgress(2, 10, QStringLiteral("Identifying"));
+        dialog.setProgress(1, linuxRestorePlan().size(), QStringLiteral("Checking"));
+        dialog.setProgress(2, linuxRestorePlan().size(), QStringLiteral("Identifying"));
         if (failed) {
             dialog.finishFailure(QStringLiteral("Drive <example> stopped responding. Reconnect and try again."));
         } else {
@@ -1305,6 +1509,97 @@ class GuiTests : public QObject {
         QCOMPARE(service.received.volumeLabel, QStringLiteral("USB"));
         dialog->accept();
         window.close();
+    }
+
+    void restoresWithTheChosenVolumeLabel()
+    {
+        ExampleService service;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        window.show();
+        auto *label = find<QLineEdit>(window, "volumeLabel");
+        QCOMPARE(label->text(), QStringLiteral("USB"));
+        label->setText(QStringLiteral("Backups"));
+        QVERIFY(textOf<QLabel>(window, "restorePlan").contains(QStringLiteral("labelled Backups")));
+
+        QVERIFY(QMetaObject::invokeMethod(&window, "startRestore", Qt::DirectConnection));
+        auto *dialog = window.findChild<RestoreDialog *>();
+        QVERIFY(dialog);
+        QVERIFY(dialog->findChild<QLabel *>(QStringLiteral("erasePlan"))->text().contains(QStringLiteral("Backups")));
+        label->setText(QStringLiteral("Changed"));
+        confirmErase(*dialog);
+        QTRY_COMPARE(dialog->windowTitle(), QStringLiteral("Restore complete"));
+        QCOMPARE(service.received.volumeLabel, QStringLiteral("Backups"));
+        QVERIFY(find<QLabel>(*dialog, "restoreMessage")->text().contains(QStringLiteral("labelled Backups")));
+        dialog->accept();
+        window.close();
+    }
+
+    void letsTheUserSkipTheCapacityCheck()
+    {
+        ExampleService service;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        window.show();
+        auto *check = find<QCheckBox>(window, "capacityCheck");
+        QVERIFY(check->isChecked());
+        QVERIFY(check->isEnabled());
+        QVERIFY2(check->toolTip().contains(QStringLiteral("longer")), qPrintable(check->toolTip()));
+        check->setChecked(false);
+
+        QVERIFY(QMetaObject::invokeMethod(&window, "startRestore", Qt::DirectConnection));
+        auto *dialog = window.findChild<RestoreDialog *>();
+        QVERIFY(dialog);
+        bool titled = false;
+        for (auto *title : dialog->findChildren<QLabel *>(QStringLiteral("restoreStepTitle"))) {
+            titled |= title->text() == QStringLiteral("Skip the capacity check (turned off)");
+        }
+        QVERIFY(titled);
+        confirmErase(*dialog);
+        QTRY_COMPARE(dialog->windowTitle(), QStringLiteral("Restore complete"));
+        QVERIFY(!service.received.checkCapacity);
+        dialog->accept();
+        window.close();
+    }
+
+    void showsFat32LabelsAsTheyWillBeWritten()
+    {
+        ExampleService service;
+        service.fileSystems = {FileSystemType::ExFat, FileSystemType::Fat32};
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        auto *fileSystem = find<QComboBox>(window, "fileSystem");
+        fileSystem->setCurrentIndex(fileSystem->findData(static_cast<int>(FileSystemType::Fat32)));
+        find<QLineEdit>(window, "volumeLabel")->setText(QStringLiteral("Stick"));
+        QVERIFY(textOf<QLabel>(window, "restorePlan").contains(QStringLiteral("labelled STICK")));
+        QVERIFY(find<QPushButton>(window, "restoreUsb")->isEnabled());
+    }
+
+    void refusesUnusableVolumeLabels_data()
+    {
+        QTest::addColumn<QString>("label");
+        QTest::newRow("empty") << QString();
+        QTest::newRow("option") << QStringLiteral("-f");
+        QTest::newRow("too-long-for-exfat") << QStringLiteral("TWELVECHARSX");
+        QTest::newRow("umlaut") << QStringLiteral("Müll");
+        QTest::newRow("trailing-space") << QStringLiteral("USB ");
+        QTest::newRow("markup") << QStringLiteral("<b>x</b>");
+    }
+
+    void refusesUnusableVolumeLabels()
+    {
+        QFETCH(QString, label);
+        ExampleService service;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        find<QLineEdit>(window, "volumeLabel")->setText(label);
+        QVERIFY(!find<QPushButton>(window, "restoreUsb")->isEnabled());
+        // The plan shows what was typed, never markup rendered from it.
+        auto *plan = find<QLabel>(window, "restorePlan");
+        QCOMPARE(plan->textFormat(), Qt::PlainText);
+        QVERIFY2(plan->text().contains(QStringLiteral("labelled ") + label), qPrintable(plan->text()));
+        QVERIFY(textOf<QLabel>(window, "statusBadge").contains(QStringLiteral("volume label cannot be used")));
+        QCOMPARE(service.restores.load(), 0);
     }
 
     void requiresEraseAcknowledgementBeforeShowingProgress()
@@ -1900,6 +2195,8 @@ class GuiTests : public QObject {
                 return QStringLiteral("Unmounting existing filesystems");
             case RestoreStep::OpenExclusive:
                 return QStringLiteral("Opening the device exclusively");
+            case RestoreStep::ProbeCapacity:
+                return QStringLiteral("Checking that the drive holds what it reports");
             case RestoreStep::ClearSignatures:
                 return QStringLiteral("Clearing old MBR, GPT and ISO signatures");
             case RestoreStep::WritePartitionTable:
@@ -1968,7 +2265,11 @@ class GuiTests : public QObject {
         QVERIFY(waitForScan(window));
         window.show();
         const QString version = QString::fromLatin1(USBRESTORE_APP_VERSION);
-        QCOMPARE(textOf<QLabel>(window, "version"), QStringLiteral("v%1").arg(version));
+        const QString buildLabel = QString::fromLatin1(USBRESTORE_BUILD_LABEL);
+        QCOMPARE(
+            textOf<QLabel>(window, "version"),
+            buildLabel.isEmpty() ? QStringLiteral("v%1").arg(version)
+                                 : QStringLiteral("v%1 · %2").arg(version, buildLabel));
 
         QString title;
         QString details;
@@ -1998,6 +2299,7 @@ class GuiTests : public QObject {
         QVERIFY(details.contains(QStringLiteral("Fedora RPM")));
         QVERIFY(details.contains(QStringLiteral("Linux AppImage")));
         QVERIFY(details.contains(QStringLiteral("ext4")));
+        QCOMPARE(details.contains(QStringLiteral("preview build")), !buildLabel.isEmpty());
         QVERIFY(hasGithub);
         window.close();
     }

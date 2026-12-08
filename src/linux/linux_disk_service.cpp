@@ -1,6 +1,7 @@
 #include "linux/linux_disk_service.h"
 
 #include "linux/helper_client.h"
+#include "linux/linux_device_watch.h"
 #include "linux/linux_enumerate.h"
 #include "linux/linux_restore.h"
 
@@ -27,6 +28,11 @@ bool runningAsRoot()
 std::unique_ptr<DiskService> DiskService::create()
 {
     return std::make_unique<LinuxDiskService>();
+}
+
+std::unique_ptr<DeviceWatch> LinuxDiskService::watchDevices(std::function<void()> changed) const
+{
+    return watchLinuxDevices(std::move(changed));
 }
 
 PrivilegeMode LinuxDiskService::privilegeMode() const

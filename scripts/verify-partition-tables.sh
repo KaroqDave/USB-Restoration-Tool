@@ -12,7 +12,7 @@
 # Usage:
 #   ./scripts/verify-partition-tables.sh [build-dir]
 #
-# Requires: gdisk (sgdisk) and util-linux (fdisk).
+# Requires: sgdisk (gdisk) and fdisk (a separate package on Debian and Ubuntu).
 
 set -euo pipefail
 
@@ -35,6 +35,7 @@ fi
 # sgdisk and fdisk live in /sbin on some distributions and /usr/bin on others.
 find_tool() {
     local name="$1"
+    local package="$2"
     local candidate
     for candidate in "$(command -v "$name" 2>/dev/null || true)" "/sbin/$name" "/usr/sbin/$name"; do
         if [[ -n "$candidate" && -x "$candidate" ]]; then
@@ -42,12 +43,12 @@ find_tool() {
             return 0
         fi
     done
-    echo "error: $name not found. Install gdisk and util-linux." >&2
+    echo "error: $name not found. Install $package." >&2
     exit 1
 }
 
-Sgdisk="$(find_tool sgdisk)"
-Fdisk="$(find_tool fdisk)"
+Sgdisk="$(find_tool sgdisk 'the gdisk package')"
+Fdisk="$(find_tool fdisk 'the fdisk or util-linux package for your distribution')"
 
 failures=0
 
