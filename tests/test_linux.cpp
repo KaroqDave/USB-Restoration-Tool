@@ -499,6 +499,8 @@ class LinuxTests : public QObject {
         QCOMPARE(::chmod(QFile::encodeName(folder).constData(), 0777), 0);
         QVERIFY(!canWriteInAppFolder());
         QCOMPARE(::chmod(QFile::encodeName(folder).constData(), 0755), 0);
+        // Still root's, like /usr/bin for an installed package.
+        QVERIFY(!canWriteInAppFolder());
         constexpr uid_t Nobody = 65534;
         QCOMPARE(::chown(QFile::encodeName(folder).constData(), Nobody, Nobody), 0);
         QVERIFY(canWriteInAppFolder());

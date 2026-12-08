@@ -13,8 +13,9 @@ All notable changes to this project are documented here. The format follows
   executable, or beside the `.AppImage` file. The log no longer falls back to
   per-user application data. Where the folder cannot be written, neither is
   kept. Settings saved by 2.0.0 are not carried over.
-- Run as root, the app refuses a folder other users can write to, opens the log
-  with `O_NOFOLLOW`, and gives the files it creates to the folder's owner.
+- Run as root, the app refuses a folder owned by root, such as `/usr/bin`, and
+  a folder other users can write to, opens the log with `O_NOFOLLOW`, and gives
+  the files it creates to the folder's owner.
 
 ## 2.0.0 - 2026-12-08
 

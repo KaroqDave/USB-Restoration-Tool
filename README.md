@@ -187,8 +187,8 @@ folder cannot be written, as for an installed Linux package, neither is kept.
   nothing is saved at all. The settings start from their defaults each time,
   and **Activity** still shows the session.
 - Run with `sudo`, the AppImage hands its settings and log to the owner of the
-  folder they are in, and writes nothing in a folder other users can write to,
-  such as `/tmp`.
+  folder they are in. It writes nothing in a folder owned by root, such as
+  `/usr/bin`, or one other users can write to, such as `/tmp`.
 - Settings saved by 2.0.0 are not carried over. To remove what 2.0.0 left
   behind: on Windows, the registry key `HKEY_CURRENT_USER\Software\KaroqDave`
   and the folder `%LOCALAPPDATA%\KaroqDave`; on Linux, `~/.config/KaroqDave`

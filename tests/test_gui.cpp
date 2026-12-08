@@ -46,6 +46,10 @@
 #include <source_location>
 #include <functional>
 
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
+
 // Dropping the embedded catalog is how a broken package fails to load German.
 extern int qInitResources_usb_gui_tests_translations();
 extern int qCleanupResources_usb_gui_tests_translations();
@@ -53,6 +57,18 @@ extern int qCleanupResources_usb_gui_tests_translations();
 using namespace usbrestore;
 
 namespace {
+
+// Root writes only in a folder a user owns, so as root the tests hand theirs to nobody.
+bool ownedByAUser(const QString &folder)
+{
+#ifdef Q_OS_UNIX
+    if (::geteuid() == 0) {
+        return ::chown(QFile::encodeName(folder).constData(), 65534, 65534) == 0;
+    }
+#endif
+    Q_UNUSED(folder);
+    return true;
+}
 
 DiskInfo exampleDisk()
 {
@@ -295,6 +311,7 @@ class GuiTests : public QObject {
         setvbuf(stderr, nullptr, _IONBF, 0);
         QLocale::setDefault(QLocale::c());
         QVERIFY(m_settings.isValid());
+        QVERIFY(ownedByAUser(m_settings.path()));
         setAppFolderForTesting(m_settings.path());
     }
 
@@ -324,6 +341,7 @@ class GuiTests : public QObject {
     {
         QTemporaryDir folder;
         QVERIFY(folder.isValid());
+        QVERIFY(ownedByAUser(folder.path()));
         setAppFolderForTesting(folder.path());
         const auto restore = qScopeGuard([this]() { setAppFolderForTesting(m_settings.path()); });
 

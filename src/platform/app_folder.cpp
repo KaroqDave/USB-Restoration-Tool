@@ -48,8 +48,9 @@ bool canWriteInAppFolder()
     }
 #ifdef Q_OS_UNIX
     if (::geteuid() == 0) {
+        // A root-owned folder is a system one, such as /usr/bin for the installed packages.
         struct stat folderStat = {};
-        if (::stat(QFile::encodeName(folder).constData(), &folderStat) != 0 ||
+        if (::stat(QFile::encodeName(folder).constData(), &folderStat) != 0 || folderStat.st_uid == 0 ||
             (folderStat.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
             return false;
         }

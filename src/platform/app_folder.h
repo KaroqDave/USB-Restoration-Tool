@@ -8,8 +8,8 @@ namespace usbrestore {
 // folder holding the .AppImage file, not the read-only mount it runs from.
 QString appFolder();
 
-// Whether settings and the log may be written there. As root it also refuses a folder others can
-// write to, such as /tmp, where a planted link could redirect the write.
+// Whether settings and the log may be written there. As root it only accepts a folder a user owns
+// and others cannot write to: not /usr/bin, and not /tmp, where a planted link could redirect it.
 bool canWriteInAppFolder();
 
 // A file root just created in someone else's folder goes to that folder's owner, who can then
