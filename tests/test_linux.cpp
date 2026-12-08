@@ -507,9 +507,10 @@ class LinuxTests : public QObject {
         disk.sectorSize = 512;
         Reporter reporter;
         QVERIFY2(probeLinuxCapacity(device, disk, reporter, &error), qPrintable(error));
-        QVERIFY2(
-            reporter.diagnostics.join(QLatin1Char('\n')).contains(QStringLiteral("all intact")),
-            qPrintable(reporter.diagnostics.join(QLatin1Char('\n'))));
+        const QString log = reporter.diagnostics.join(QLatin1Char('\n'));
+        QVERIFY2(log.contains(QStringLiteral("all intact")), qPrintable(log));
+        // Through the O_DIRECT twin, not one O_SYNC flush per block.
+        QVERIFY2(!log.contains(QStringLiteral("writes synchronously")), qPrintable(log));
     }
 
     // A 64 MiB device-mapper drive holding only 32 MiB. Its second half either maps back onto the

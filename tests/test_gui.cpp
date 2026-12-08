@@ -1535,6 +1535,33 @@ class GuiTests : public QObject {
         window.close();
     }
 
+    void letsTheUserSkipTheCapacityCheck()
+    {
+        ExampleService service;
+        MainWindow window(service, Theme::Light);
+        QVERIFY(waitForScan(window));
+        window.show();
+        auto *check = find<QCheckBox>(window, "capacityCheck");
+        QVERIFY(check->isChecked());
+        QVERIFY(check->isEnabled());
+        QVERIFY2(check->toolTip().contains(QStringLiteral("longer")), qPrintable(check->toolTip()));
+        check->setChecked(false);
+
+        QVERIFY(QMetaObject::invokeMethod(&window, "startRestore", Qt::DirectConnection));
+        auto *dialog = window.findChild<RestoreDialog *>();
+        QVERIFY(dialog);
+        bool titled = false;
+        for (auto *title : dialog->findChildren<QLabel *>(QStringLiteral("restoreStepTitle"))) {
+            titled |= title->text() == QStringLiteral("Skip the capacity check (turned off)");
+        }
+        QVERIFY(titled);
+        confirmErase(*dialog);
+        QTRY_COMPARE(dialog->windowTitle(), QStringLiteral("Restore complete"));
+        QVERIFY(!service.received.checkCapacity);
+        dialog->accept();
+        window.close();
+    }
+
     void showsFat32LabelsAsTheyWillBeWritten()
     {
         ExampleService service;

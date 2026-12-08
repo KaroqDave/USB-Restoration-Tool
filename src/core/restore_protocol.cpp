@@ -84,7 +84,8 @@ QStringList buildRestoreArguments(
     PartitionStyle style,
     FileSystemType fileSystem,
     const QString &volumeLabel,
-    Language language)
+    Language language,
+    bool checkCapacity)
 {
     QStringList arguments;
     arguments << QLatin1String(DeviceFlag) << disk.deviceId;
@@ -114,6 +115,7 @@ QStringList buildRestoreArguments(
     const Language resolved = resolveLanguage(language);
     arguments << QLatin1String(LanguageFlag)
               << (resolved == Language::German ? QStringLiteral("de") : QStringLiteral("en"));
+    arguments << QLatin1String(CapacityCheckFlag) << (checkCapacity ? QStringLiteral("on") : QStringLiteral("off"));
 
     return arguments;
 }
@@ -166,6 +168,13 @@ bool parseRestoreArguments(const QStringList &arguments, RestoreArguments *parse
             result.expected.path = value;
         } else if (flag == QLatin1String(ExpectNameFlag)) {
             result.expected.name = value;
+        } else if (flag == QLatin1String(CapacityCheckFlag)) {
+            // Absent means on: an older caller gets the check rather than silently losing it.
+            if (value == QStringLiteral("on") || value == QStringLiteral("off")) {
+                result.checkCapacity = value == QStringLiteral("on");
+            } else {
+                return fail(error, QStringLiteral("--capacity-check must be \"on\" or \"off\"."));
+            }
         } else if (flag == QLatin1String(LanguageFlag)) {
             if (value == QStringLiteral("en")) {
                 result.displayLanguage = Language::English;

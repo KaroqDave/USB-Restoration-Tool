@@ -25,6 +25,7 @@ Built with Qt 6 for Windows and Linux. Tested across multiple devices and system
 >
 > - **Counterfeit-drive check.** The restore stops if sampled writes fail to
 >   read back. The app estimates usable capacity when the samples support it.
+>   It is on by default and can be turned off for a faster restore.
 > - **Automatic drive detection.** The list updates by itself when a USB drive is
 >   plugged in or removed.
 > - **Your own volume label.** Name the new volume instead of always `USB`.
@@ -150,12 +151,13 @@ sudo ./squashfs-root/AppRun
 The header cycles **Language: Auto**, **English**, and **German**; the choice is
 saved, and Auto uses German or English when that is the system language.
 
-**New in 2.0:** every restore checks the drive's reported capacity before
-creating the final partition. It writes and reads back under 35 MiB spread
-across the drive. A readback mismatch, or a drive that stops working part way
-through, stops the restore; the message gives a capacity estimate when the
-samples support one. Use a full write-and-verify
-test to check the entire drive.
+**New in 2.0:** with **Check the drive's real capacity** ticked, the default,
+the restore checks the drive's reported capacity before creating the final
+partition. It writes and reads back under 6 MiB spread across the drive. A
+readback mismatch, or a drive that stops working part way through, stops the
+restore; the message gives a capacity estimate when the samples support one.
+On a slow stick the check can add a minute or more, so untick it to skip it.
+Use a full write-and-verify test to check the entire drive.
 
 **Cancel** stops the restore before destructive work begins. Existing volumes may
 need remounting or drive-letter reassignment. Once destructive work starts, leave
@@ -177,11 +179,12 @@ application data when that directory is not writable.
 ## What's New in 2.0.0
 
 - **Check for counterfeit drives.** The app writes and reads back under
-  35 MiB spread across the drive before creating the final partition. On
+  6 MiB spread across the drive before creating the final partition. On
   Windows, the check follows removal of the old partitions. A readback
   mismatch, or a drive that stops working part way through, stops the
-  restore. The app estimates usable capacity when the
-  samples support it.
+  restore. The app estimates usable capacity when the samples support it.
+  The check is on by default; untick **Check the drive's real capacity** to
+  skip it, since it can add a minute or more on a slow stick.
 - **The drive list keeps itself up to date.** Plugging in or removing a USB
   drive rescans on its own, and on Linux so does mounting or unmounting one.
   The selected drive stays selected; if it is unplugged, nothing is selected

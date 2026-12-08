@@ -30,6 +30,7 @@ AppSettings loadAppSettings()
         settings.value(QStringLiteral("fileSystem"), static_cast<int>(FileSystemType::ExFat)).toInt();
     const auto parsed = static_cast<FileSystemType>(fileSystem);
     result.fileSystem = isKnownFileSystem(parsed) ? parsed : FileSystemType::ExFat;
+    result.checkCapacity = settings.value(QStringLiteral("checkCapacity"), true).toBool();
     return result;
 }
 
@@ -41,6 +42,7 @@ void saveAppSettings(const AppSettings &settings)
     store.setValue(QStringLiteral("geometry"), settings.geometry);
     store.setValue(QStringLiteral("partitionStyle"), static_cast<int>(settings.partitionStyle));
     store.setValue(QStringLiteral("fileSystem"), static_cast<int>(settings.fileSystem));
+    store.setValue(QStringLiteral("checkCapacity"), settings.checkCapacity);
 }
 
 } // namespace usbrestore

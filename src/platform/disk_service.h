@@ -20,6 +20,8 @@ struct RestoreRequest {
     RestoreGuard guard;
     // Resolved display language for the helper. Windows does not use it.
     Language displayLanguage = Language::English;
+    // Off skips the counterfeit check; the step is still reported so the plan keeps its shape.
+    bool checkCapacity = true;
 };
 
 struct RestoreResult {
@@ -46,7 +48,7 @@ class RestoreReporter {
 inline void reportPlannedStep(
     RestoreStepCounter &counter, RestoreReporter &reporter, RestoreStep step, const RestoreRequest &request)
 {
-    const auto message = restoreStepMessage(step, request.style, request.fileSystem);
+    const auto message = restoreStepMessage(step, request.style, request.fileSystem, request.checkCapacity);
     if (counter.advance(step) == 0) {
         Q_ASSERT_X(false, "reportPlannedStep", "restore step out of plan order");
         reporter.detail(QStringLiteral("Internal: \"%1\" is out of order in the restore plan.").arg(message.english));

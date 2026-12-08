@@ -37,7 +37,7 @@ RestoreMessage formatByteSizeMessage(std::uint64_t bytes)
     return RestoreMessage{formatByteSize(bytes), formatByteSize(bytes, TextMode::Display)};
 }
 
-RestoreMessage restoreStepMessage(RestoreStep step, PartitionStyle style, FileSystemType fileSystem)
+RestoreMessage restoreStepMessage(RestoreStep step, PartitionStyle style, FileSystemType fileSystem, bool checkCapacity)
 {
     switch (step) {
     case RestoreStep::VerifyDisk:
@@ -61,7 +61,11 @@ RestoreMessage restoreStepMessage(RestoreStep step, PartitionStyle style, FileSy
     case RestoreStep::LockDrive:
         return restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Locking the physical drive"));
     case RestoreStep::ProbeCapacity:
-        return restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Checking that the drive holds what it reports"));
+        return checkCapacity
+                   ? restoreText(
+                         QT_TRANSLATE_NOOP("usbrestore::Backend", "Checking that the drive holds what it reports"))
+                   : restoreText(
+                         QT_TRANSLATE_NOOP("usbrestore::Backend", "Skipping the capacity check, which is turned off"));
     case RestoreStep::ClearSignatures:
         return restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Clearing old MBR, GPT and ISO signatures"));
     case RestoreStep::ResetToRaw:

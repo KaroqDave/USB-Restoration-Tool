@@ -93,11 +93,17 @@ their flash holds. It runs before the final partition is created.
   uses: the exclusive Linux descriptor, or on Windows the open physical-drive
   handle, which it tries to reopen uncached with `ReOpenFile`. On Windows the
   check follows partition deletion, the empty GPT and the lock attempt.
-- It writes only inside the reported disk size: at most about 530 blocks of
-  64 KiB, under 35 MiB in all, on a power-of-two grid, at each smaller power
+- It writes only inside the reported disk size: at most about 90 blocks of
+  64 KiB, under 6 MiB in all, on a power-of-two grid, at each smaller power
   of two, and at the very end. Each block names its own offset and a random
-  number for this run. The tool then flushes, reads the blocks back and compares
-  them. Linux requires successful cache invalidation before reading any block.
+  number for this run. The writes are not forced to flash one by one; the tool
+  flushes once, reads the blocks back and compares them. On Linux they go
+  through a second, `O_DIRECT` descriptor reopened from the verified one
+  through `/proc/self/fd`, never the path, and the read cache must be dropped
+  before any block is read back.
+- The check is on by default. Turned off, the step is still reported, as
+  skipped, and nothing is written in it; the GUI passes the choice to the
+  Linux helper as `--capacity-check on|off`, and a missing value means on.
 - Cancelling is disabled before destructive work begins. That is the
   capacity check on Linux and partition deletion on Windows.
 - A missing block or a block found at another offset stops the restore. The

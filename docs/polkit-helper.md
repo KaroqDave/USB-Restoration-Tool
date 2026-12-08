@@ -26,7 +26,8 @@ Any local process can invoke the helper. Caller-supplied identity fields are
 claims to check, never authoritative device facts. Partition style, filesystem
 and label express the requested operation and are validated before use; the
 label is checked against the requested filesystem's length and case rules in
-`checkVolumeLabel()`.
+`checkVolumeLabel()`. `--capacity-check on|off` chooses whether the counterfeit
+check runs; it is optional and means on when absent.
 
 Before restoring, the helper:
 

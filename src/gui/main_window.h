@@ -15,6 +15,7 @@
 #include <optional>
 
 class QCloseEvent;
+class QCheckBox;
 class QComboBox;
 class QDialog;
 class QEvent;
@@ -149,6 +150,7 @@ class MainWindow : public QMainWindow {
     QComboBox *m_styleCombo = nullptr;
     QComboBox *m_fileSystemCombo = nullptr;
     QLineEdit *m_volumeLabelEdit = nullptr;
+    QCheckBox *m_capacityCheck = nullptr;
     QPushButton *m_refreshButton = nullptr;
     QPushButton *m_restoreButton = nullptr;
     QPushButton *m_themeButton = nullptr;

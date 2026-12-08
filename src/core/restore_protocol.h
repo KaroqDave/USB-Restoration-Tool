@@ -30,6 +30,7 @@ inline constexpr char ExpectUniqueIdFlag[] = "--expect-unique-id";
 inline constexpr char ExpectPathFlag[] = "--expect-path";
 inline constexpr char ExpectNameFlag[] = "--expect-name";
 inline constexpr char LanguageFlag[] = "--language";
+inline constexpr char CapacityCheckFlag[] = "--capacity-check";
 
 inline constexpr int RestoreExitSuccess = 0;
 // Refused or failed; one line on stderr says which.
@@ -81,6 +82,7 @@ struct RestoreArguments {
     QString volumeLabel;
     // Display only. Never copied onto the claimed disk or passed to a safety check.
     Language displayLanguage = Language::English;
+    bool checkCapacity = true;
 };
 
 // Only rejects the obviously malformed; the path must still name a directory under
@@ -93,7 +95,8 @@ QStringList buildRestoreArguments(
     PartitionStyle style,
     FileSystemType fileSystem,
     const QString &volumeLabel,
-    Language language = Language::English);
+    Language language = Language::English,
+    bool checkCapacity = true);
 
 // Refuses anything unrecognised, repeated or missing rather than guessing.
 bool parseRestoreArguments(const QStringList &arguments, RestoreArguments *parsed = nullptr, QString *error = nullptr);

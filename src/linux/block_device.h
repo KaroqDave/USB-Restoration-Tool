@@ -83,6 +83,16 @@ class BlockDevice {
         QByteArray *data,
         QString *error = nullptr,
         QString *displayError = nullptr) const;
+    bool readInto(
+        std::uint64_t offset,
+        char *data,
+        qsizetype bytes,
+        QString *error = nullptr,
+        QString *displayError = nullptr) const;
+
+    // A second descriptor on this same open device, O_DIRECT instead of O_SYNC: writes skip the
+    // flush each O_SYNC write costs, yet still fail on the block that failed. Buffers must be aligned.
+    bool openDirectTwin(BlockDevice *twin, QString *error = nullptr, QString *displayError = nullptr) const;
 
     bool rereadPartitionTable(QString *error = nullptr, QString *displayError = nullptr);
 

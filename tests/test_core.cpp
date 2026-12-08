@@ -1220,8 +1220,7 @@ class CoreTests : public QObject {
         const CapacityProbe probe = planCapacityProbe(size, sectorSize);
         QCOMPARE(probe.blockBytes, 64ull * 1024);
         QVERIFY2(
-            probe.offsets.size() > 256 && probe.offsets.size() <= 540,
-            qPrintable(QString::number(probe.offsets.size())));
+            probe.offsets.size() > 32 && probe.offsets.size() <= 90, qPrintable(QString::number(probe.offsets.size())));
         QCOMPARE(probe.offsets.first(), 0ull);
         QCOMPARE(probe.offsets.last() + probe.blockBytes, size / sectorSize * sectorSize);
         for (qsizetype index = 0; index < probe.offsets.size(); ++index) {
@@ -1493,6 +1492,37 @@ class CoreTests : public QObject {
         QVERIFY(checkVolumeLabel(QStringLiteral("STICK 1"), FileSystemType::Fat32));
         QVERIFY(!checkVolumeLabel(QStringLiteral("Stick 1"), FileSystemType::Fat32));
         QCOMPARE(defaultVolumeLabel(), QStringLiteral("USB"));
+    }
+
+    // Absent means on, so an older caller still gets the counterfeit check.
+    void carriesTheCapacityCheckChoiceToTheHelper()
+    {
+        const DiskInfo disk = healthyUsbDisk();
+        RestoreArguments parsed;
+        QString error;
+        QVERIFY2(
+            parseRestoreArguments(
+                buildRestoreArguments(
+                    disk, PartitionStyle::Gpt, FileSystemType::ExFat, QStringLiteral("USB"), Language::English, false),
+                &parsed,
+                &error),
+            qPrintable(error));
+        QVERIFY(!parsed.checkCapacity);
+
+        QStringList arguments =
+            buildRestoreArguments(disk, PartitionStyle::Gpt, FileSystemType::ExFat, QStringLiteral("USB"));
+        QVERIFY(parseRestoreArguments(arguments, &parsed, &error));
+        QVERIFY(parsed.checkCapacity);
+
+        const qsizetype flag = arguments.indexOf(QString::fromLatin1(CapacityCheckFlag));
+        QVERIFY(flag >= 0);
+        arguments.remove(flag, 2);
+        QVERIFY(parseRestoreArguments(arguments, &parsed, &error));
+        QVERIFY(parsed.checkCapacity);
+
+        arguments << QString::fromLatin1(CapacityCheckFlag) << QStringLiteral("maybe");
+        QVERIFY(!parseRestoreArguments(arguments, &parsed, &error));
+        QVERIFY2(error.startsWith(QStringLiteral("--capacity-check")), qPrintable(error));
     }
 
     // The helper re-checks the label against the filesystem it was asked for, not the longest one.

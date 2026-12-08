@@ -114,7 +114,8 @@ struct RestoreMessage {
 };
 
 RestoreMessage restoreText(const char *source);
-RestoreMessage restoreStepMessage(RestoreStep step, PartitionStyle style, FileSystemType fileSystem);
+RestoreMessage
+restoreStepMessage(RestoreStep step, PartitionStyle style, FileSystemType fileSystem, bool checkCapacity = true);
 
 // The same size in both renderings, which every size-mismatch refusal needs.
 RestoreMessage formatByteSizeMessage(std::uint64_t bytes);

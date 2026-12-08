@@ -385,11 +385,10 @@ bool RawDisk::probeCapacity(
     }
 
     // ReOpenFile reaches the object this handle already holds, so it cannot land on another disk.
-    HANDLE handle = ReOpenFile(
-        m_handle,
-        GENERIC_READ | GENERIC_WRITE,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
-        FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH);
+    // No write-through: forcing each scattered block to flash took a cheap stick nearly a second a
+    // block. The flush before the read-back does it once.
+    HANDLE handle =
+        ReOpenFile(m_handle, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_FLAG_NO_BUFFERING);
     const bool uncached = handle != INVALID_HANDLE_VALUE;
     if (!uncached) {
         reporter.detail(QStringLiteral("Capacity check uses the restore handle: an uncached handle was refused (%1)")

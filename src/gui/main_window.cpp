@@ -9,6 +9,7 @@
 #endif
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDesktopServices>
@@ -160,7 +161,7 @@ MainWindow::MainWindow(DiskService &service, Theme initialTheme, Translations *t
 {
     setWindowTitle(QStringLiteral("USB Restoration Tool"));
     setMinimumSize(MinimumWindowWidth, MinimumWindowHeight);
-    resize(960, 680);
+    resize(960, 760);
 
     buildUi();
     loadSettings();
@@ -372,6 +373,11 @@ QWidget *MainWindow::buildRestoreSection()
     m_volumeLabelEdit->setMaxLength(maxVolumeLabelLength(FileSystemType::Ntfs));
     connect(m_volumeLabelEdit, &QLineEdit::textChanged, this, &MainWindow::updateRestoreState);
 
+    m_capacityCheck = new QCheckBox;
+    m_capacityCheck->setObjectName(QStringLiteral("capacityCheck"));
+    m_capacityCheck->setChecked(true);
+    m_capacityCheck->setCursor(Qt::PointingHandCursor);
+
     m_planLabel = footnoteLabel();
     m_planLabel->setObjectName(QStringLiteral("restorePlan"));
     // It shows the typed label, which must read as typed rather than as markup.
@@ -400,8 +406,8 @@ QWidget *MainWindow::buildRestoreSection()
     layout->addWidget(m_fileSystemCombo, 3, 0);
     layout->addWidget(m_volumeLabelCaption, 4, 0);
     layout->addWidget(m_volumeLabelEdit, 5, 0);
-    layout->addWidget(m_planLabel, 6, 0);
-    layout->setRowMinimumHeight(7, 6);
+    layout->addWidget(m_capacityCheck, 6, 0);
+    layout->addWidget(m_planLabel, 7, 0);
     layout->addWidget(m_statusLabel, 8, 0);
     layout->addWidget(m_detailLabel, 9, 0);
     layout->setRowStretch(10, 1);
@@ -485,6 +491,9 @@ void MainWindow::loadSettings()
             m_fileSystemCombo->setCurrentIndex(index);
         }
     }
+    if (m_capacityCheck) {
+        m_capacityCheck->setChecked(m_settings.checkCapacity);
+    }
 }
 
 void MainWindow::saveSettings()
@@ -493,6 +502,7 @@ void MainWindow::saveSettings()
     m_settings.geometry = saveGeometry();
     m_settings.partitionStyle = selectedPartitionStyle();
     m_settings.fileSystem = selectedFileSystem();
+    m_settings.checkCapacity = m_capacityCheck->isChecked();
     saveAppSettings(m_settings);
 }
 
@@ -797,6 +807,7 @@ void MainWindow::startRestore()
     request.style = style;
     request.fileSystem = fileSystem;
     request.volumeLabel = volumeLabel;
+    request.checkCapacity = m_capacityCheck->isChecked();
     request.guard = m_guard;
     request.displayLanguage = m_translations ? m_translations->language() : Language::English;
 
@@ -973,6 +984,7 @@ void MainWindow::setRestoreSettingsEnabled(bool enabled)
     m_styleCombo->setEnabled(enabled);
     m_fileSystemCombo->setEnabled(enabled);
     m_volumeLabelEdit->setEnabled(enabled);
+    m_capacityCheck->setEnabled(enabled);
 }
 
 void MainWindow::setRunning(bool running)
@@ -1100,6 +1112,10 @@ void MainWindow::applyTranslatedText()
     m_partitionLabel->setText(tr("Partition layout"));
     m_filesystemLabel->setText(tr("Filesystem"));
     m_volumeLabelCaption->setText(tr("Volume label"));
+    m_capacityCheck->setText(tr("Check the drive's real capacity"));
+    m_capacityCheck->setToolTip(
+        tr("Writes test data across the drive and reads it back, to catch counterfeit drives that report more "
+           "space than they hold. Depending on the drive, this can make the restore take several minutes longer."));
     {
         const QSignalBlocker styleBlocker(m_styleCombo);
         const int gpt = m_styleCombo->findData(static_cast<int>(PartitionStyle::Gpt));

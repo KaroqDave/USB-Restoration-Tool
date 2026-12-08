@@ -18,9 +18,9 @@ namespace {
 
 // A multiple of every supported sector size.
 constexpr std::uint64_t ProbeBlockBytes = 64 * 1024;
-// Between this and twice as many grid blocks are written, plus one per smaller power of two:
-// under 35 MiB in all.
-constexpr std::uint64_t TargetProbeCount = 256;
+// Each scattered write can cost a cheap stick most of a second, so the grid stays small:
+// between this and twice as many blocks, plus one per smaller power of two, under 6 MiB in all.
+constexpr std::uint64_t TargetProbeCount = 32;
 constexpr char ProbeMagic[8] = {'U', 'S', 'B', 'R', 'P', 'R', 'B', '1'};
 constexpr int HeaderBytes = 24;
 // Well inside the GUI's 15-second stall notice.

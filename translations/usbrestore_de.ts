@@ -883,6 +883,10 @@ Details: %1</translation>
         <source>flush the capacity check</source>
         <translation>die Kapazitätsprüfung auf das Laufwerk übertragen</translation>
     </message>
+    <message>
+        <source>Skipping the capacity check, which is turned off</source>
+        <translation>Kapazitätsprüfung wird übersprungen, da sie ausgeschaltet ist</translation>
+    </message>
 </context>
 <context>
     <name>usbrestore::Core</name>
@@ -1498,6 +1502,14 @@ Nur USB-Laufwerke werden angezeigt. Boot-, System-, Offline- und schreibgeschüt
 
 Verfügbar als portables Windows-Paket, Debian-Paket, Fedora-RPM und Linux-AppImage.</translation>
     </message>
+    <message>
+        <source>Check the drive&apos;s real capacity</source>
+        <translation>Tatsächliche Kapazität des Laufwerks prüfen</translation>
+    </message>
+    <message>
+        <source>Writes test data across the drive and reads it back, to catch counterfeit drives that report more space than they hold. Depending on the drive, this can make the restore take several minutes longer.</source>
+        <translation>Schreibt Testdaten über das ganze Laufwerk verteilt und liest sie zurück, um gefälschte Laufwerke zu erkennen, die mehr Speicher melden, als sie haben. Je nach Laufwerk kann die Wiederherstellung dadurch mehrere Minuten länger dauern.</translation>
+    </message>
 </context>
 <context>
     <name>usbrestore::RestoreDialog</name>
@@ -1772,6 +1784,10 @@ unwiderruflich gelöscht werden.</translation>
     <message>
         <source>Check the real capacity</source>
         <translation>Tatsächliche Kapazität prüfen</translation>
+    </message>
+    <message>
+        <source>Skip the capacity check (turned off)</source>
+        <translation>Kapazitätsprüfung überspringen (ausgeschaltet)</translation>
     </message>
 </context>
 <context>

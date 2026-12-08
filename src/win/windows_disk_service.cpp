@@ -300,33 +300,47 @@ bool WindowsDiskService::restore(
         return false;
     }
 
+    // Retries happen only before the first raw write lands, in whichever step that is.
+    const auto noteNotReadyRetries = [&]() {
+        if (rawDisk.notReadyRetries() > 0) {
+            reporter.detail(QStringLiteral(
+                                "Retried the first write to disk %1 %2 time(s) after Windows refused it as not "
+                                "ready while removing the old volume.")
+                                .arg(disk.number)
+                                .arg(rawDisk.notReadyRetries()));
+        }
+    };
+
     beginStep(RestoreStep::ProbeCapacity);
-    CapacityVerdict verdict;
-    CapacityProbeFailure probeFailure;
-    RestoreMessage ioError;
-    const bool probed = rawDisk.probeCapacity(disk.size, disk.sectorSize, reporter, &verdict, &probeFailure, &ioError);
-    if (rawDisk.notReadyRetries() > 0) {
-        reporter.detail(QStringLiteral(
-                            "Retried the first capacity check write to disk %1 %2 time(s) after Windows refused "
-                            "it as not ready while removing the old volume.")
-                            .arg(disk.number)
-                            .arg(rawDisk.notReadyRetries()));
-    }
-    const QString name = disk.displayId.isEmpty() ? disk.deviceId : disk.displayId;
-    if (!probed) {
-        // A stick pulled mid-check fails with I/O errors too, but its handle no longer passes this.
-        probeFailure.mediaError = probeFailure.mediaError && rawDisk.verifyIdentity(disk);
-        reporter.detail(capacityProbeFailureDetail(probeFailure, ioError.english));
-        setRestoreError(error, displayError, capacityProbeFailureMessage(name, disk.size, probeFailure, ioError));
-        return false;
-    }
-    if (!verdict.genuine) {
-        setRestoreError(error, displayError, capacityProbeVerdictMessage(name, disk.size, verdict));
-        return false;
+    if (!request.checkCapacity) {
+        reporter.detail(QStringLiteral("Capacity check skipped: turned off for this restore"));
+    } else {
+        CapacityVerdict verdict;
+        CapacityProbeFailure probeFailure;
+        RestoreMessage ioError;
+        const bool probed =
+            rawDisk.probeCapacity(disk.size, disk.sectorSize, reporter, &verdict, &probeFailure, &ioError);
+        noteNotReadyRetries();
+        const QString name = disk.displayId.isEmpty() ? disk.deviceId : disk.displayId;
+        if (!probed) {
+            // A stick pulled mid-check fails with I/O errors too, but its handle no longer passes this.
+            probeFailure.mediaError = probeFailure.mediaError && rawDisk.verifyIdentity(disk);
+            reporter.detail(capacityProbeFailureDetail(probeFailure, ioError.english));
+            setRestoreError(error, displayError, capacityProbeFailureMessage(name, disk.size, probeFailure, ioError));
+            return false;
+        }
+        if (!verdict.genuine) {
+            setRestoreError(error, displayError, capacityProbeVerdictMessage(name, disk.size, verdict));
+            return false;
+        }
     }
 
     beginStep(RestoreStep::ClearSignatures);
-    if (!rawDisk.clearPartitionSignatures(disk.size, disk.sectorSize, error, displayError)) {
+    const bool cleared = rawDisk.clearPartitionSignatures(disk.size, disk.sectorSize, error, displayError);
+    if (!request.checkCapacity) {
+        noteNotReadyRetries();
+    }
+    if (!cleared) {
         return false;
     }
 

@@ -21,6 +21,9 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <memory>
+#include <cstring>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 
@@ -441,18 +444,44 @@ bool probeLinuxCapacity(
         reporter.detail(QStringLiteral("Capacity check skipped: %1 is too small to probe").arg(disk.deviceId));
         return true;
     }
+    // O_SYNC writes flushed the drive's cache after every scattered block, which on a cheap stick
+    // cost most of a second each; the twin defers that to the one flush before the read-back.
+    BlockDevice direct(disk.deviceId);
+    QString twinError;
+    BlockDevice *io = &device;
+    if (device.openDirectTwin(&direct, &twinError)) {
+        io = &direct;
+    } else {
+        reporter.detail(QStringLiteral("Capacity check writes synchronously: %1").arg(twinError));
+    }
+    const auto bytes = static_cast<qsizetype>(probe.blockBytes);
+    // O_DIRECT needs a buffer aligned to the logical block size; 4096 covers every supported one.
+    const std::unique_ptr<char, decltype(&std::free)> buffer(
+        static_cast<char *>(std::aligned_alloc(4096, probe.blockBytes)), &std::free);
+    if (!buffer) {
+        setRestoreError(
+            error,
+            displayError,
+            deviceErrorMessage(
+                restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not open %1")).arg(disk.deviceId), ENOMEM));
+        return false;
+    }
+
     RestoreMessage ioError;
     CapacityProbeDevice calls;
     calls.write = [&](std::uint64_t offset, const QByteArray &block) {
-        return device.writeAt(offset, block, &ioError.english, &ioError.display);
+        std::memcpy(buffer.get(), block.constData(), static_cast<size_t>(bytes));
+        return io->writeAt(offset, QByteArray::fromRawData(buffer.get(), bytes), &ioError.english, &ioError.display);
     };
     calls.flush = [&]() {
-        return device.flush(&ioError.english, &ioError.display) &&
-               device.dropReadCache(&ioError.english, &ioError.display);
+        return io->flush(&ioError.english, &ioError.display) && io->dropReadCache(&ioError.english, &ioError.display);
     };
     calls.read = [&](std::uint64_t offset, QByteArray *block) {
-        return device.readAt(
-            offset, static_cast<qsizetype>(probe.blockBytes), block, &ioError.english, &ioError.display);
+        if (!io->readInto(offset, buffer.get(), bytes, &ioError.english, &ioError.display)) {
+            return false;
+        }
+        *block = QByteArray(buffer.get(), bytes);
+        return true;
     };
     calls.progress = capacityProbeProgressLog([&reporter](const QString &line) { reporter.detail(line); });
 
@@ -460,7 +489,7 @@ bool probeLinuxCapacity(
     CapacityProbeFailure failure;
     if (!runCapacityProbe(probe, QRandomGenerator::system()->generate64(), calls, &verdict, &failure)) {
         // An unplugged stick fails with EIO too, but afterwards reports no size.
-        failure.mediaError = isMediaErrorNumber(device.lastIoErrorNumber()) && device.sizeInBytes() == disk.size;
+        failure.mediaError = isMediaErrorNumber(io->lastIoErrorNumber()) && device.sizeInBytes() == disk.size;
         reporter.detail(capacityProbeFailureDetail(failure, ioError.english));
         setRestoreError(error, displayError, capacityProbeFailureMessage(disk.deviceId, disk.size, failure, ioError));
         return false;
@@ -672,7 +701,9 @@ bool performLinuxRestore(
 
     // No cancellation past here: a half-written table is worse than a finished one.
     reportPlannedStep(steps, reporter, RestoreStep::ProbeCapacity, request);
-    if (!probeLinuxCapacity(device, disk, reporter, error, displayError)) {
+    if (!request.checkCapacity) {
+        reporter.detail(QStringLiteral("Capacity check skipped: turned off for this restore"));
+    } else if (!probeLinuxCapacity(device, disk, reporter, error, displayError)) {
         return false;
     }
 

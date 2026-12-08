@@ -23,7 +23,7 @@ namespace usbrestore {
 
 namespace {
 
-QString stepTitle(RestoreStep step)
+QString stepTitle(RestoreStep step, bool checkCapacity)
 {
     switch (step) {
     case RestoreStep::VerifyDisk:
@@ -45,7 +45,8 @@ QString stepTitle(RestoreStep step)
     case RestoreStep::LockDrive:
         return RestoreDialog::tr("Lock the drive");
     case RestoreStep::ProbeCapacity:
-        return RestoreDialog::tr("Check the real capacity");
+        return checkCapacity ? RestoreDialog::tr("Check the real capacity")
+                             : RestoreDialog::tr("Skip the capacity check (turned off)");
     case RestoreStep::ClearSignatures:
         return RestoreDialog::tr("Clear old disk signatures");
     case RestoreStep::ResetToRaw:
@@ -290,7 +291,7 @@ RestoreDialog::RestoreDialog(const RestoreRequest &request, const QVector<Restor
         rowLayout->setContentsMargins(10, 8, 10, 8);
         rowLayout->setSpacing(10);
         auto *indicator = new RestoreStepIndicator(24, row);
-        auto *title = label(stepTitle(plan.at(index)), "restoreStepTitle");
+        auto *title = label(stepTitle(plan.at(index), request.checkCapacity), "restoreStepTitle");
         auto *state = label(tr("Waiting"), "restoreStepState");
         state->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         state->setMinimumWidth(88);

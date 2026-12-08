@@ -21,9 +21,10 @@ label. The helper protocol is version 6, so the app and helper upgrade together.
   FAT32, 16 for ext4 and 32 for NTFS. FAT32 labels are shown and written in
   upper case. The Linux helper and both backends re-check the label against the
   chosen filesystem before anything is written.
-- Every restore checks that the drive holds what it reports before creating
-  the final partition. It writes and reads back under 35 MiB of tagged blocks
-  across the drive. A readback mismatch, or a write or read that fails after
+- The restore checks that the drive holds what it reports before creating
+  the final partition, unless **Check the drive's real capacity** is unticked.
+  It writes and reads back under 6 MiB of tagged blocks across the drive, and
+  flushes them once rather than block by block. A readback mismatch, or a write or read that fails after
   earlier ones succeeded, stops the restore. The message gives a capacity
   estimate when the samples support one, or says where the drive stopped
   working. On Windows, the check

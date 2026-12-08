@@ -27,6 +27,15 @@
 
 ## Recently completed
 
+- 2026-12-08: The first Windows test of the preview spent 477 s in the
+  capacity check (step 7) on one stick: about 480 scattered 64 KiB blocks,
+  each forced to flash. The probe now writes about 40 to 90 blocks, Windows
+  drops `FILE_FLAG_WRITE_THROUGH`, Linux writes through an `O_DIRECT` twin of
+  the verified descriptor instead of the `O_SYNC` one, and one flush precedes
+  the read-back. The check is optional: a checkbox, on by default and saved,
+  with the helper argument `--capacity-check on|off`. Re-test the timing on
+  the same stick.
+
 - 2026-12-08: Final review. A stick pulled during the capacity check is no
   longer called counterfeit (device presence is checked first; Windows'
   `ERROR_GEN_FAILURE` is not a media error). The partition wait compares only

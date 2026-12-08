@@ -443,6 +443,17 @@ bool BlockDevice::writeZeros(
 bool BlockDevice::readAt(
     std::uint64_t offset, qsizetype bytes, QByteArray *data, QString *error, QString *displayError) const
 {
+    QByteArray buffer(bytes, Qt::Uninitialized);
+    if (!readInto(offset, buffer.data(), bytes, error, displayError)) {
+        return false;
+    }
+    *data = std::move(buffer);
+    return true;
+}
+
+bool BlockDevice::readInto(
+    std::uint64_t offset, char *data, qsizetype bytes, QString *error, QString *displayError) const
+{
     if (m_fd < 0) {
         setRestoreError(
             error,
@@ -451,12 +462,11 @@ bool BlockDevice::readAt(
                 .arg(m_devicePath));
         return false;
     }
-    QByteArray buffer(bytes, Qt::Uninitialized);
     qsizetype done = 0;
     while (done < bytes) {
         const ssize_t result = ::pread(
             m_fd,
-            buffer.data() + done,
+            data + done,
             static_cast<size_t>(bytes - done),
             static_cast<off_t>(offset + static_cast<std::uint64_t>(done)));
         if (result < 0 && errno == EINTR) {
@@ -475,8 +485,39 @@ bool BlockDevice::readAt(
         }
         done += result;
     }
-    *data = buffer;
     m_lastIoError = 0;
+    return true;
+}
+
+bool BlockDevice::openDirectTwin(BlockDevice *twin, QString *error, QString *displayError) const
+{
+    twin->close();
+    const auto refuse = [&](int errorNumber) {
+        setRestoreError(
+            error,
+            displayError,
+            deviceErrorMessage(
+                restoreText(QT_TRANSLATE_NOOP("usbrestore::Backend", "Could not open %1")).arg(m_devicePath),
+                errorNumber));
+        return false;
+    };
+    if (m_fd < 0) {
+        return refuse(EBADF);
+    }
+    // Through this descriptor, never the path, which could name another device by now.
+    const QByteArray self = QByteArrayLiteral("/proc/self/fd/") + QByteArray::number(m_fd);
+    const int fd = ::open(self.constData(), O_RDWR | O_DIRECT | O_CLOEXEC);
+    if (fd < 0) {
+        return refuse(errno);
+    }
+    struct stat mine = {};
+    struct stat theirs = {};
+    if (::fstat(m_fd, &mine) != 0 || ::fstat(fd, &theirs) != 0 || mine.st_dev != theirs.st_dev ||
+        mine.st_ino != theirs.st_ino || mine.st_rdev != theirs.st_rdev) {
+        ::close(fd);
+        return refuse(ESTALE);
+    }
+    twin->m_fd = fd;
     return true;
 }
 
