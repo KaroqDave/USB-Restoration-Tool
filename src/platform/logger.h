@@ -7,8 +7,8 @@
 
 namespace usbrestore {
 
-// Beside the executable so a portable copy carries its own log; falls back to per-user
-// app data when that is read-only (AppImage mount, Program Files).
+// Kept in appFolder() and nowhere else. Where that folder cannot be written, nothing is written:
+// the Activity window still shows the session.
 class Logger : public QObject {
     Q_OBJECT
   public:
@@ -18,11 +18,9 @@ class Logger : public QObject {
 
     void logFileOnly(const QString &message);
 
+    // Empty when no log file is kept.
     QString path() const;
     bool isOpen() const;
-
-    // False when the log fell back to per-user app data.
-    bool isPortable() const;
 
   signals:
     void lineWritten(const QString &message);
@@ -32,8 +30,8 @@ class Logger : public QObject {
     bool openAt(const QString &directory);
 
     QFile m_file;
+    QString m_path;
     QMutex m_mutex;
-    bool m_portable = false;
 };
 
 } // namespace usbrestore

@@ -1,12 +1,18 @@
 #include "platform/logger.h"
 
+#include "platform/app_folder.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QMutexLocker>
-#include <QStandardPaths>
 #include <QTextStream>
+
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace usbrestore {
 
@@ -21,23 +27,13 @@ constexpr qint64 MaxLogBytes = 1024 * 1024;
 
 Logger::Logger(QObject *parent) : QObject(parent)
 {
-    if (openAt(QCoreApplication::applicationDirPath())) {
-        m_portable = true;
-        return;
-    }
-
-    const QString fallback = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-    if (!fallback.isEmpty() && QDir().mkpath(fallback)) {
-        openAt(fallback);
+    if (canWriteInAppFolder()) {
+        openAt(appFolder());
     }
 }
 
 bool Logger::openAt(const QString &directory)
 {
-    if (directory.isEmpty()) {
-        return false;
-    }
-
     const QString path = QDir(directory).filePath(QString::fromLatin1(LogFileName));
     if (QFileInfo(path).size() > MaxLogBytes) {
         const QString rolled = path + QStringLiteral(".1");
@@ -45,11 +41,26 @@ bool Logger::openAt(const QString &directory)
         QFile::rename(path, rolled);
     }
 
+#ifdef Q_OS_UNIX
+    // Possibly root in a folder its user owns: a link planted in the log's place is not followed.
+    const int descriptor =
+        ::open(QFile::encodeName(path).constData(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (descriptor < 0) {
+        return false;
+    }
+    if (!m_file.open(descriptor, QIODevice::Append | QIODevice::Text, QFileDevice::AutoCloseHandle)) {
+        ::close(descriptor);
+        return false;
+    }
+#else
     m_file.setFileName(path);
     if (!m_file.open(QIODevice::Append | QIODevice::Text)) {
         m_file.setFileName(QString());
         return false;
     }
+#endif
+    m_path = path;
+    giveToAppFolderOwner(path);
     return true;
 }
 
@@ -79,17 +90,12 @@ void Logger::writeLine(const QString &message)
 
 QString Logger::path() const
 {
-    return m_file.fileName();
+    return m_path;
 }
 
 bool Logger::isOpen() const
 {
     return m_file.isOpen();
-}
-
-bool Logger::isPortable() const
-{
-    return m_portable;
 }
 
 } // namespace usbrestore

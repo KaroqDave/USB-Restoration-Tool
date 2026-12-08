@@ -1,6 +1,7 @@
 #include "gui/main_window.h"
 #include "core/safety.h"
 #include "gui/restore_dialog.h"
+#include "platform/app_folder.h"
 #include "platform/restore_worker.h"
 #include "platform/translations.h"
 
@@ -183,10 +184,10 @@ MainWindow::MainWindow(DiskService &service, Theme initialTheme, Translations *t
 #endif
 
     if (!m_logger.isOpen()) {
-        appendLog(QStringLiteral("The log file could not be opened; this session will not be recorded."));
-    } else if (!m_logger.isPortable()) {
-        appendLog(QStringLiteral("The application folder is not writable, so the log is being kept at %1")
-                      .arg(m_logger.path()));
+        appendLog(QStringLiteral(
+                      "The application folder %1 is not writable, so this session's log and settings "
+                      "are not saved. Nothing is written anywhere else.")
+                      .arg(QDir::toNativeSeparators(appFolder())));
     }
     m_rescanTimer = new QTimer(this);
     m_rescanTimer->setSingleShot(true);
@@ -1281,7 +1282,15 @@ void MainWindow::showAbout()
 void MainWindow::openLogFile()
 {
     const QString path = m_logger.path();
-    if (path.isEmpty() || !QFileInfo::exists(path)) {
+    if (path.isEmpty()) {
+        QMessageBox::information(
+            this,
+            tr("No log file"),
+            tr("The application folder cannot be written, so no log file is kept. Activity shows this session's "
+               "log."));
+        return;
+    }
+    if (!QFileInfo::exists(path)) {
         QMessageBox::information(this, tr("No log file"), tr("No log file has been written yet."));
         return;
     }

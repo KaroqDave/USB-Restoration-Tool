@@ -18,6 +18,8 @@ struct AppSettings {
     bool checkCapacity = true;
 };
 
+// usb-restoration-tool.ini in appFolder(). Nothing is saved where that folder cannot be written.
+QString appSettingsPath();
 AppSettings loadAppSettings();
 void saveAppSettings(const AppSettings &settings);
 

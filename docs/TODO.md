@@ -2,13 +2,14 @@
 
 ## Next
 
-- Merge pull request #17 and tag the merged commit `v2.0.0`. The release
-  workflow checks the tag against `PROJECT_VERSION`, takes the notes from the
-  README's "What's New in 2.0.0" and publishes the packages; the first push to
-  `main` also creates the `nightly` pre-release.
+- Release 2.0.1: test the pull request's preview (settings and log only in the
+  app's folder; nothing in the registry, `%LOCALAPPDATA%` or `~/.config`),
+  merge it and tag `v2.0.1`.
 - Optional: restore a disposable stick on Linux from the 2.0.0 `.deb` or
   AppImage. Only CI has covered Linux so far, including the root and
   device-mapper tests.
+- Optional: remove what 2.0.0 left outside its folder on first start of 2.0.1.
+  Not done, because it means deleting outside the folder.
 - On Windows, run `./scripts/build-standalone.ps1` with `pwsh` from an unelevated
   shell. CI cannot cover this: its runners are elevated. Check that it writes
   `USB-Restoration-Tool-<version>.zip.sha256` beside the zip.
@@ -16,6 +17,11 @@
   Developer PowerShell. CI's `build-windows-preset` job covers the same steps.
 
 ## Recently completed
+
+- 2026-12-08: 2.0.0 released (PR #17, tag `v2.0.0` on `2b3e129`). Hotfix 2.0.1:
+  `platform/app_folder.*` names the one folder the app writes into (beside the
+  executable, or the `.AppImage` file); settings use an `.ini` there instead of
+  the registry and `~/.config`, and the log lost its per-user fallback.
 
 - 2026-12-08: Tested the 2.0.0 preview on Windows with a real stick: a full
   restore, the capacity check ticked (65 s) and unticked (skipped), volume

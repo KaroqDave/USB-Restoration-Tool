@@ -1,5 +1,7 @@
 #include "linux/linux_disk_service.h"
 #include "linux/linux_restore.h"
+#include "platform/app_folder.h"
+#include "platform/logger.h"
 #include "linux/linux_device_watch.h"
 #include "linux/block_device.h"
 #include "linux/linux_enumerate.h"
@@ -21,6 +23,7 @@
 #include <sys/ioctl.h>
 // Older glibc mount enums must precede the kernel's mount-flag macros.
 #include <sys/mount.h>
+#include <sys/stat.h>
 #include <linux/fs.h>
 #include <linux/loop.h>
 #include <unistd.h>
@@ -477,6 +480,54 @@ class LinuxTests : public QObject {
         QVERIFY(!probeLinuxCapacity(device, disk, reporter, &error));
         QVERIFY2(error.contains(QStringLiteral("Could not clear the read cache")), qPrintable(error));
         QVERIFY(device.flush());
+    }
+
+    // As root, in a folder its user owns, the app must not be redirected or leave files only root
+    // can delete.
+    void guardsTheAppFolderWhenRunningAsRoot()
+    {
+        if (::geteuid() != 0) {
+            QSKIP("Only root refuses folders others can write to.");
+        }
+        QTemporaryDir parent;
+        QVERIFY(parent.isValid());
+        const QString folder = parent.filePath(QStringLiteral("app"));
+        QVERIFY(QDir().mkpath(folder));
+        setAppFolderForTesting(folder);
+        const auto restore = qScopeGuard([]() { setAppFolderForTesting(QString()); });
+
+        QCOMPARE(::chmod(QFile::encodeName(folder).constData(), 0777), 0);
+        QVERIFY(!canWriteInAppFolder());
+        QCOMPARE(::chmod(QFile::encodeName(folder).constData(), 0755), 0);
+        constexpr uid_t Nobody = 65534;
+        QCOMPARE(::chown(QFile::encodeName(folder).constData(), Nobody, Nobody), 0);
+        QVERIFY(canWriteInAppFolder());
+
+        const QString target = parent.filePath(QStringLiteral("target"));
+        QFile original(target);
+        QVERIFY(original.open(QIODevice::WriteOnly));
+        QCOMPARE(original.write("keep"), 4);
+        original.close();
+        const QString logPath = QDir(folder).filePath(QStringLiteral("usb-restoration-tool.log"));
+        QVERIFY(QFile::link(target, logPath));
+        {
+            Logger logger;
+            logger.log(QStringLiteral("Redirected?"));
+            QVERIFY(!logger.isOpen());
+        }
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        QCOMPARE(original.readAll(), QByteArray("keep"));
+        original.close();
+
+        QVERIFY(QFile::remove(logPath));
+        {
+            Logger logger;
+            logger.log(QStringLiteral("Kept"));
+            QVERIFY(logger.isOpen());
+        }
+        struct stat logStat = {};
+        QCOMPARE(::lstat(QFile::encodeName(logPath).constData(), &logStat), 0);
+        QCOMPARE(logStat.st_uid, Nobody);
     }
 
     void passesAGenuineDriveThroughTheCapacityProbe()

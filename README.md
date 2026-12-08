@@ -30,7 +30,7 @@ Built with Qt 6 for Windows and Linux. Tested across multiple devices and system
 >   plugged in or removed.
 > - **Your own volume label.** Name the new volume instead of always `USB`.
 >
-> Details are in [What's New in 2.0.0](#whats-new-in-200).
+> Details are in [What's New in 2.0.0](#previously-in-200).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/app-dark.png">
@@ -173,10 +173,28 @@ or opened. A stalled device may take time to respond; the app displays how long
 it has been silent and guidance for the current stage.
 
 **Activity** shows the session log. **Open log file** opens
-`usb-restoration-tool.log`, stored beside the executable or in per-user
-application data when that directory is not writable.
+`usb-restoration-tool.log` beside the app. The app writes nothing outside its
+own folder: settings go to `usb-restoration-tool.ini` beside it, and where the
+folder cannot be written, as for an installed Linux package, neither is kept.
 
-## What's New in 2.0.0
+## What's New in 2.0.1
+
+- **Everything stays in the app's folder.** Settings are saved in
+  `usb-restoration-tool.ini` beside the app, or beside the `.AppImage` file,
+  instead of the Windows registry or `~/.config`. The log no longer falls back
+  to per-user application data.
+- Where that folder cannot be written, such as an installed Linux package,
+  nothing is saved at all. The settings start from their defaults each time,
+  and **Activity** still shows the session.
+- Run with `sudo`, the AppImage hands its settings and log to the owner of the
+  folder they are in, and writes nothing in a folder other users can write to,
+  such as `/tmp`.
+- Settings saved by 2.0.0 are not carried over. To remove what 2.0.0 left
+  behind: on Windows, the registry key `HKEY_CURRENT_USER\Software\KaroqDave`
+  and the folder `%LOCALAPPDATA%\KaroqDave`; on Linux, `~/.config/KaroqDave`
+  and `~/.local/share/KaroqDave` (for the AppImage, the same under `/root`).
+
+### Previously, in 2.0.0
 
 - **Check for counterfeit drives.** The app writes and reads back under
   6 MiB spread across the drive before creating the final partition. On
@@ -197,19 +215,6 @@ application data when that directory is not writable.
   volume a drive letter at the same moment the restore does.
 - The restore helper protocol is now version 6. Upgrade the installed app and
   helper together.
-
-### Previously, in 1.9.5
-
-- The window stays responsive while drives are scanned, at startup and on
-  Refresh. Restore and Refresh wait for the scan, and the status says
-  **Scanning for USB disks...** until it finishes.
-- Windows scans open each drive letter once instead of once per USB drive, and
-  Linux scans read the mount table once. Changing the theme no longer restyles
-  the window twice.
-- On Linux, the FAT32 size limits read like every other size, for example
-  "2.00 TB" instead of "2 TiB".
-- Most of this release is internal cleanup. The safety checks, restore steps and
-  helper protocol are unchanged. Upgrade the installed app and helper together.
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 

@@ -171,8 +171,12 @@ half-restored stick behind.
 
 ### What the log contains
 
-The log lives beside the executable as `usb-restoration-tool.log`, falling back
-to per-user application data when that directory is not writable. It records
+The log lives beside the executable as `usb-restoration-tool.log` (beside the
+`.AppImage` file for the AppImage), next to the settings in
+`usb-restoration-tool.ini`. Nothing is written anywhere else: where that folder
+cannot be written, neither file is kept. Running as root, the app refuses a
+folder other users can write to, opens the log without following a link in its
+place, and gives both files to the folder's owner. It records
 the model, size, bus, sector size, mount points and volume labels of the target
 disk, plus each step and any system error text. It does not record serial
 numbers or unique IDs. Redact anything you would rather not share before

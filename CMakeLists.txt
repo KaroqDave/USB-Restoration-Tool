@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(USBRestorationTool
-    VERSION 2.0.0
+    VERSION 2.0.1
     DESCRIPTION "Restore ISO-written USB drives to one clean volume"
     LANGUAGES CXX
 )
@@ -141,6 +141,8 @@ set(USBRESTORE_CORE_SOURCES
 # The platform-agnostic half of the platform layer: the interface each backend
 # implements, the worker that drives one, and the log.
 set(USBRESTORE_PLATFORM_SOURCES
+    src/platform/app_folder.cpp
+    src/platform/app_folder.h
     src/platform/disk_service.h
     src/platform/logger.cpp
     src/platform/logger.h
@@ -507,6 +509,7 @@ if(USBRESTORE_BUILD_TESTS)
     if(NOT WIN32)
         add_executable(usb-linux-tests tests/test_linux.cpp src/platform/translations.cpp
             src/linux/linux_disk_service.cpp src/linux/linux_device_watch.cpp src/linux/helper_client.cpp
+            src/platform/app_folder.cpp src/platform/logger.cpp
             ${USBRESTORE_LINUX_RESTORE_SOURCES})
         usbrestore_configure(usb-linux-tests)
         target_compile_definitions(usb-linux-tests PRIVATE USBRESTORE_HELPER_PATH="${USBRESTORE_HELPER_PATH}")
@@ -520,6 +523,8 @@ if(USBRESTORE_BUILD_TESTS)
     add_test(NAME usb-restoration-tool-tests COMMAND usb-restoration-tool-tests)
 
     add_executable(usb-gui-tests
+        src/platform/app_folder.cpp
+        src/platform/app_folder.h
         src/platform/logger.cpp
         src/platform/logger.h
         src/platform/restore_worker.cpp
