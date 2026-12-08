@@ -1510,6 +1510,10 @@ Verfügbar als portables Windows-Paket, Debian-Paket, Fedora-RPM und Linux-AppIm
         <source>Writes test data across the drive and reads it back, to catch counterfeit drives that report more space than they hold. Depending on the drive, this can make the restore take several minutes longer.</source>
         <translation>Schreibt Testdaten über das ganze Laufwerk verteilt und liest sie zurück, um gefälschte Laufwerke zu erkennen, die mehr Speicher melden, als sie haben. Je nach Laufwerk kann die Wiederherstellung dadurch mehrere Minuten länger dauern.</translation>
     </message>
+    <message>
+        <source>The application folder cannot be written, so no log file is kept. Activity shows this session&apos;s log.</source>
+        <translation>In den Anwendungsordner kann nicht geschrieben werden, daher wird keine Protokolldatei geführt. „Aktivität“ zeigt das Protokoll dieser Sitzung.</translation>
+    </message>
 </context>
 <context>
     <name>usbrestore::RestoreDialog</name>

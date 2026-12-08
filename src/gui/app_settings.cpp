@@ -1,21 +1,23 @@
 #include "gui/app_settings.h"
 
+#include "platform/app_folder.h"
+
+#include <QDir>
+#include <QFileInfo>
 #include <QSettings>
 
 namespace usbrestore {
 
-namespace {
-
-constexpr auto SettingsOrganization = "KaroqDave";
-constexpr auto SettingsApplication = "USB Restoration Tool";
-
 // Disks are deliberately not remembered: a target is chosen against what is plugged in now.
 
-} // namespace
+QString appSettingsPath()
+{
+    return QDir(appFolder()).filePath(QStringLiteral("usb-restoration-tool.ini"));
+}
 
 AppSettings loadAppSettings()
 {
-    QSettings settings(QString::fromLatin1(SettingsOrganization), QString::fromLatin1(SettingsApplication));
+    QSettings settings(appSettingsPath(), QSettings::IniFormat);
     AppSettings result;
     result.language = languageFromSettings(settings.value(QStringLiteral("language")).toString());
     if (settings.contains(QStringLiteral("theme"))) {
@@ -36,13 +38,21 @@ AppSettings loadAppSettings()
 
 void saveAppSettings(const AppSettings &settings)
 {
-    QSettings store(QString::fromLatin1(SettingsOrganization), QString::fromLatin1(SettingsApplication));
-    store.setValue(QStringLiteral("theme"), themeToSettings(settings.theme));
-    store.setValue(QStringLiteral("language"), languageToSettings(settings.language));
-    store.setValue(QStringLiteral("geometry"), settings.geometry);
-    store.setValue(QStringLiteral("partitionStyle"), static_cast<int>(settings.partitionStyle));
-    store.setValue(QStringLiteral("fileSystem"), static_cast<int>(settings.fileSystem));
-    store.setValue(QStringLiteral("checkCapacity"), settings.checkCapacity);
+    const QString path = appSettingsPath();
+    // QSettings would write through a link put in the file's place.
+    if (!canWriteInAppFolder() || QFileInfo(path).isSymLink()) {
+        return;
+    }
+    {
+        QSettings store(path, QSettings::IniFormat);
+        store.setValue(QStringLiteral("theme"), themeToSettings(settings.theme));
+        store.setValue(QStringLiteral("language"), languageToSettings(settings.language));
+        store.setValue(QStringLiteral("geometry"), settings.geometry);
+        store.setValue(QStringLiteral("partitionStyle"), static_cast<int>(settings.partitionStyle));
+        store.setValue(QStringLiteral("fileSystem"), static_cast<int>(settings.fileSystem));
+        store.setValue(QStringLiteral("checkCapacity"), settings.checkCapacity);
+    }
+    giveToAppFolderOwner(path);
 }
 
 } // namespace usbrestore

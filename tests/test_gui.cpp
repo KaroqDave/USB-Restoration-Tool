@@ -4,6 +4,8 @@
 #include "gui/restore_dialog.h"
 #include "gui/theme.h"
 #include "platform/translations.h"
+#include "platform/app_folder.h"
+#include "platform/logger.h"
 #include "platform/restore_worker.h"
 
 #include <QApplication>
@@ -44,6 +46,10 @@
 #include <source_location>
 #include <functional>
 
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
+
 // Dropping the embedded catalog is how a broken package fails to load German.
 extern int qInitResources_usb_gui_tests_translations();
 extern int qCleanupResources_usb_gui_tests_translations();
@@ -51,6 +57,18 @@ extern int qCleanupResources_usb_gui_tests_translations();
 using namespace usbrestore;
 
 namespace {
+
+// Root writes only in a folder a user owns, so as root the tests hand theirs to nobody.
+bool ownedByAUser(const QString &folder)
+{
+#ifdef Q_OS_UNIX
+    if (::geteuid() == 0) {
+        return ::chown(QFile::encodeName(folder).constData(), 65534, 65534) == 0;
+    }
+#endif
+    Q_UNUSED(folder);
+    return true;
+}
 
 DiskInfo exampleDisk()
 {
@@ -293,15 +311,15 @@ class GuiTests : public QObject {
         setvbuf(stderr, nullptr, _IONBF, 0);
         QLocale::setDefault(QLocale::c());
         QVERIFY(m_settings.isValid());
-        QSettings::setDefaultFormat(QSettings::IniFormat);
-        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
+        QVERIFY(ownedByAUser(m_settings.path()));
+        setAppFolderForTesting(m_settings.path());
     }
 
     void remembersTheLanguagePreference()
     {
         const AppSettings original = loadAppSettings();
         const auto restore = qScopeGuard([original]() { saveAppSettings(original); });
-        QSettings store(QStringLiteral("KaroqDave"), QStringLiteral("USB Restoration Tool"));
+        QSettings store(appSettingsPath(), QSettings::IniFormat);
         store.remove(QStringLiteral("language"));
         QCOMPARE(loadAppSettings().language, Language::System);
         for (const auto language : {Language::System, Language::English, Language::German}) {
@@ -317,6 +335,64 @@ class GuiTests : public QObject {
         store.setValue(QStringLiteral("language"), QStringLiteral("unsupported"));
         QCOMPARE(loadAppSettings().language, Language::System);
     }
+
+    // The app keeps everything in the folder it runs from and creates nothing anywhere else.
+    void keepsSettingsAndLogOnlyInTheAppFolder()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        QVERIFY(ownedByAUser(folder.path()));
+        setAppFolderForTesting(folder.path());
+        const auto restore = qScopeGuard([this]() { setAppFolderForTesting(m_settings.path()); });
+
+        AppSettings settings;
+        settings.language = Language::German;
+        settings.checkCapacity = false;
+        saveAppSettings(settings);
+        QCOMPARE(appSettingsPath(), QDir(folder.path()).filePath(QStringLiteral("usb-restoration-tool.ini")));
+        QCOMPARE(loadAppSettings().language, Language::German);
+        QVERIFY(!loadAppSettings().checkCapacity);
+
+        Logger logger;
+        logger.log(QStringLiteral("Example line"));
+        QVERIFY(logger.isOpen());
+        QCOMPARE(logger.path(), QDir(folder.path()).filePath(QStringLiteral("usb-restoration-tool.log")));
+        QCOMPARE(
+            QDir(folder.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name),
+            QStringList({QStringLiteral("usb-restoration-tool.ini"), QStringLiteral("usb-restoration-tool.log")}));
+    }
+
+#ifdef Q_OS_UNIX
+    // Installed packages and AppImage mounts run from a read-only folder: nothing is saved anywhere.
+    void savesNothingWhereTheAppFolderIsReadOnly()
+    {
+        if (::geteuid() == 0) {
+            QSKIP("Root ignores folder permissions.");
+        }
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const QFileDevice::Permissions readOnly =
+            QFileDevice::ReadOwner | QFileDevice::ExeOwner | QFileDevice::ReadGroup | QFileDevice::ExeGroup;
+        QVERIFY(QFile::setPermissions(folder.path(), readOnly));
+        setAppFolderForTesting(folder.path());
+        const auto restore = qScopeGuard([this, &folder]() {
+            QFile::setPermissions(
+                folder.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+            setAppFolderForTesting(m_settings.path());
+        });
+
+        AppSettings settings;
+        settings.language = Language::German;
+        saveAppSettings(settings);
+        QCOMPARE(loadAppSettings().language, Language::System);
+
+        Logger logger;
+        logger.log(QStringLiteral("Example line"));
+        QVERIFY(!logger.isOpen());
+        QVERIFY(logger.path().isEmpty());
+        QVERIFY(QDir(folder.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty());
+    }
+#endif
 
     void loadsOnlyEmbeddedTranslationsWithoutChangingTheLocale()
     {
@@ -928,7 +1004,7 @@ class GuiTests : public QObject {
         QFETCH(bool, dark);
         Translations translations;
         QVERIFY(translations.load(Language::German));
-        QSettings(QStringLiteral("KaroqDave"), QStringLiteral("USB Restoration Tool")).clear();
+        QSettings(appSettingsPath(), QSettings::IniFormat).clear();
         ExampleService service;
         if (scenario == 0)
             service.disk.isReadOnly = true;
@@ -1954,7 +2030,7 @@ class GuiTests : public QObject {
         QFETCH(Language, language);
         Translations translations;
         QVERIFY(translations.load(language));
-        QSettings(QStringLiteral("KaroqDave"), QStringLiteral("USB Restoration Tool")).clear();
+        QSettings(appSettingsPath(), QSettings::IniFormat).clear();
         applyTheme(*qApp, dark ? Theme::Dark : Theme::Light);
         ExampleService service;
         MainWindow window(service, dark ? Theme::Dark : Theme::Light);
@@ -2132,7 +2208,7 @@ class GuiTests : public QObject {
     void rendersTheConfirmationDialog()
     {
         QFETCH(bool, dark);
-        QSettings(QStringLiteral("KaroqDave"), QStringLiteral("USB Restoration Tool")).clear();
+        QSettings(appSettingsPath(), QSettings::IniFormat).clear();
         applyTheme(*qApp, dark ? Theme::Dark : Theme::Light);
         ExampleService service;
         service.disk = installerDisk();
