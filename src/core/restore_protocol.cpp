@@ -363,6 +363,11 @@ QString sanitizeProtocolText(const QString &text)
 
     bool pendingSpace = false;
     for (const QChar character : text) {
+        // Invisible, and QString::fromUtf8 drops one that starts the text, so it
+        // would not survive the UTF-8 trip to the GUI.
+        if (character == QChar::ByteOrderMark) {
+            continue;
+        }
         const bool isSeparator = character.isSpace() || character.category() == QChar::Other_Control;
         if (isSeparator) {
             pendingSpace = !sanitized.isEmpty();

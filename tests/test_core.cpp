@@ -2125,6 +2125,7 @@ class CoreTests : public QObject {
         QTest::newRow("line separator") << QStringLiteral("a b\u0085c");
         QTest::newRow("over the limit") << QString(5000, QLatin1Char('x'));
         QTest::newRow("emoji at the limit") << QString(1999, QLatin1Char('x')) + QStringLiteral("\U0001F4BE");
+        QTest::newRow("byte order mark") << QStringLiteral("﻿Formatting as﻿ exFAT");
     }
 
     void readsBackEveryEncodedLine()
@@ -2178,6 +2179,28 @@ class CoreTests : public QObject {
         QCOMPARE(
             sanitizeProtocolText(QString(1998, QLatin1Char('x')) + QLatin1Char(' ') + floppy),
             QString(1998, QLatin1Char('x')));
+    }
+
+    // Found by usb-core-fuzz: QString::fromUtf8 drops a byte order mark that starts
+    // the text, so sanitized text starting with one did not survive the UTF-8 trip.
+    void dropsByteOrderMarks()
+    {
+        const QString bom(QChar::ByteOrderMark);
+
+        const QString leading = sanitizeProtocolText(bom + QStringLiteral("mkfs failed"));
+        QCOMPARE(leading, QStringLiteral("mkfs failed"));
+        QCOMPARE(QString::fromUtf8(leading.toUtf8()), leading);
+        // Dropped control characters before it used to expose it at the start.
+        QCOMPARE(
+            sanitizeProtocolText(QString(3, QChar(u'\0')) + bom + QStringLiteral("mkfs failed")),
+            QStringLiteral("mkfs failed"));
+
+        QCOMPARE(sanitizeProtocolText(QStringLiteral("mk") + bom + QStringLiteral("fs")), QStringLiteral("mkfs"));
+        QCOMPARE(
+            sanitizeProtocolText(QStringLiteral("mkfs ") + bom + QStringLiteral(" failed")),
+            QStringLiteral("mkfs failed"));
+        QCOMPARE(sanitizeProtocolText(QStringLiteral("mkfs failed ") + bom), QStringLiteral("mkfs failed"));
+        QVERIFY(sanitizeProtocolText(bom + bom).isEmpty());
     }
 
     // The GUI tells the user unplugging is safe before firstDestructiveStep, so these
