@@ -80,6 +80,7 @@ void checkSanitized(const QString &text)
     for (const QChar character : sanitized) {
         FUZZ_REQUIRE(character == QLatin1Char(' ') || !character.isSpace());
         FUZZ_REQUIRE(character.category() != QChar::Other_Control);
+        FUZZ_REQUIRE(character != QChar::ByteOrderMark);
     }
 }
 

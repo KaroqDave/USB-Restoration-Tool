@@ -362,7 +362,8 @@ QString sanitizeProtocolText(const QString &text)
     sanitized.reserve(qMin(text.size(), MaxProtocolTextLength));
 
     bool pendingSpace = false;
-    for (const QChar character : text) {
+    for (qsizetype index = 0; index < text.size(); ++index) {
+        const QChar character = text.at(index);
         // Invisible, and QString::fromUtf8 drops one that starts the text, so it
         // would not survive the UTF-8 trip to the GUI.
         if (character == QChar::ByteOrderMark) {
@@ -373,23 +374,23 @@ QString sanitizeProtocolText(const QString &text)
             pendingSpace = !sanitized.isEmpty();
             continue;
         }
-        // The pending space counts too, or it can carry the text one past the limit.
-        if (sanitized.size() + (pendingSpace ? 2 : 1) > MaxProtocolTextLength) {
+        const bool hasSurrogatePair =
+            character.isHighSurrogate() && index + 1 < text.size() && text.at(index + 1).isLowSurrogate();
+        const qsizetype characterLength = hasSurrogatePair ? 2 : 1;
+        if (sanitized.size() + characterLength + (pendingSpace ? 1 : 0) > MaxProtocolTextLength) {
             break;
         }
         if (pendingSpace) {
             sanitized.append(QLatin1Char(' '));
             pendingSpace = false;
         }
-        sanitized.append(character);
-    }
-    // A lone half of a surrogate pair would not survive the UTF-8 trip to the GUI,
-    // and dropping it can expose the space before it.
-    if (!sanitized.isEmpty() && sanitized.back().isHighSurrogate()) {
-        sanitized.chop(1);
-    }
-    if (sanitized.endsWith(QLatin1Char(' '))) {
-        sanitized.chop(1);
+        if (hasSurrogatePair) {
+            sanitized.append(character);
+            sanitized.append(text.at(++index));
+        } else {
+            // Replace lone halves so the text survives a UTF-8 round trip.
+            sanitized.append(character.isSurrogate() ? QChar(QChar::ReplacementCharacter) : character);
+        }
     }
     return sanitized;
 }

@@ -2125,7 +2125,7 @@ class CoreTests : public QObject {
         QTest::newRow("line separator") << QStringLiteral("a b\u0085c");
         QTest::newRow("over the limit") << QString(5000, QLatin1Char('x'));
         QTest::newRow("emoji at the limit") << QString(1999, QLatin1Char('x')) + QStringLiteral("\U0001F4BE");
-        QTest::newRow("byte order mark") << QStringLiteral("﻿Formatting as﻿ exFAT");
+        QTest::newRow("byte order mark") << QStringLiteral("\uFEFFFormatting as\uFEFF exFAT");
     }
 
     void readsBackEveryEncodedLine()
@@ -2175,10 +2175,27 @@ class CoreTests : public QObject {
         QCOMPARE(
             sanitizeProtocolText(QString(1998, QLatin1Char('x')) + QStringLiteral(" y")),
             QString(1998, QLatin1Char('x')) + QStringLiteral(" y"));
-        // A space and a high surrogate fit, its low half does not: neither is kept.
+        // The space and the whole surrogate pair must fit together.
         QCOMPARE(
             sanitizeProtocolText(QString(1998, QLatin1Char('x')) + QLatin1Char(' ') + floppy),
             QString(1998, QLatin1Char('x')));
+        QCOMPARE(
+            sanitizeProtocolText(QString(1997, QLatin1Char('x')) + QLatin1Char(' ') + floppy),
+            QString(1997, QLatin1Char('x')) + QLatin1Char(' ') + floppy);
+    }
+
+    void replacesUnpairedSurrogates()
+    {
+        const QChar high(u'\xD83D');
+        const QChar low(u'\xDCBE');
+        const QChar bom(QChar::ByteOrderMark);
+        const QChar replacement(QChar::ReplacementCharacter);
+
+        const QString sanitized = sanitizeProtocolText(QString(low) + QStringLiteral(" a ") + high);
+        QCOMPARE(sanitized, QString(replacement) + QStringLiteral(" a ") + replacement);
+        QCOMPARE(QString::fromUtf8(sanitized.toUtf8()), sanitized);
+        // Removing the mark must not turn two unpaired halves into a character.
+        QCOMPARE(sanitizeProtocolText(QString(high) + bom + low), QString(2, replacement));
     }
 
     // Found by usb-core-fuzz: QString::fromUtf8 drops a byte order mark that starts
