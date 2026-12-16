@@ -2,9 +2,8 @@
 
 ## Next
 
-- Release 2.0.1: test the pull request's preview (settings and log only in the
-  app's folder; nothing in the registry, `%LOCALAPPDATA%` or `~/.config`),
-  merge it and tag `v2.0.1`.
+- Release 2.0.2 after PR #19 merges. Tag the merged commit `v2.0.2` and check
+  that the release workflow publishes the packages and checksums.
 - Optional: restore a disposable stick on Linux from the 2.0.0 `.deb` or
   AppImage. Only CI has covered Linux so far, including the root and
   device-mapper tests.

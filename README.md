@@ -177,7 +177,12 @@ it has been silent and guidance for the current stage.
 own folder: settings go to `usb-restoration-tool.ini` beside it, and where the
 folder cannot be written, as for an installed Linux package, neither is kept.
 
-## What's New in 2.0.1
+## What's New in 2.0.2
+
+- Restore helper messages strip invisible byte order marks and replace
+  malformed Unicode so the text displays consistently in the app.
+
+### Previously, in 2.0.1
 
 - **Everything stays in the app's folder.** Settings are saved in
   `usb-restoration-tool.ini` beside the app, or beside the `.AppImage` file,

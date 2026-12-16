@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.0.2 - 2026-12-15
+
+### Fixed
+
+- Protocol text drops byte order marks. One at the start of a message, such
+  as after dropped control characters, did not survive the UTF-8 trip to the
+  GUI.
+- Protocol text replaces unpaired UTF-16 surrogates and keeps valid pairs
+  together when applying the message length limit.
+
 ## 2.0.1 - 2026-12-08
 
 ### Changed
